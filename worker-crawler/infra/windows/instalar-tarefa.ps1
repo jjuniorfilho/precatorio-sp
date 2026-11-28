@@ -1,6 +1,7 @@
-# Registra o worker como tarefa agendada do Windows: sobe SOZINHO quando a máquina liga
-# (antes de qualquer login) e o supervisor o mantém de pé / reinicia a cada reciclagem.
-# Rodar uma vez, como Administrador, na pasta do worker (onde está dist\supervisor.js e o .env):
+# Registra o worker como tarefa agendada do Windows: sobe SOZINHO quando a maquina liga
+# (antes de qualquer login) e o supervisor o mantem de pe / reinicia a cada reciclagem.
+# ATENCAO: este arquivo deve conter so ASCII (o PowerShell 5.1 le .ps1 sem BOM como ANSI e quebra com acentos).
+# Uso: dois cliques em instalar-tarefa.bat (como Administrador) na pasta do worker, ou:
 #   powershell -ExecutionPolicy Bypass -File infra\windows\instalar-tarefa.ps1
 # Remover:  schtasks /Delete /TN "precatorio-worker" /F
 param(
@@ -8,8 +9,8 @@ param(
   [string]$Nome = "precatorio-worker"
 )
 $node = (Get-Command node -ErrorAction Stop).Source
-if (-not (Test-Path "$Pasta\dist\supervisor.js")) { throw "dist\supervisor.js não existe em $Pasta — rode 'npm run build' antes." }
-if (-not (Test-Path "$Pasta\.env")) { throw ".env não existe em $Pasta — crie a partir de .env.example (credenciais isoladas)." }
+if (-not (Test-Path "$Pasta\dist\supervisor.js")) { throw "dist\supervisor.js nao existe em $Pasta - rode npm run build antes." }
+if (-not (Test-Path "$Pasta\.env")) { throw ".env nao existe em $Pasta - crie a partir de .env.windows.example." }
 
 $acao = New-ScheduledTaskAction -Execute $node -Argument "dist\supervisor.js" -WorkingDirectory $Pasta
 $gatilho = New-ScheduledTaskTrigger -AtStartup
