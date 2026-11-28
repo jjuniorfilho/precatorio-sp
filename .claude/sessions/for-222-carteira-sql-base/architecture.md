@@ -101,3 +101,5 @@ Todas as 9: `revoke all from public, anon`; `grant execute to authenticated, ser
 ### Notas
 - Detalhes novos (não contradizem a FOR-220): helpers internos `_carteira_acesso`/`_carteira_limites`; "não encontrada" vira `forbidden`; `nome_invalido`, `tipo_invalido` e `owner_obrigatorio` como erros 22023; isenção do dono admin lendo `auth.users`; `carteira_listar` também devolve `updated_at`. O frontend (fase 6) deve tratar esses códigos.
 - `is_admin()` da FOR-221 aceita `service_role` como admin. As RPCs tratam isso: `service_role` sem `auth.uid()` precisa passar `p_owner_id` para criar.
+- **Desvio do §2 (pós-revisão):** índices `carteira_itens(processo_id)` e `(incidente_id)` não parciais — o DELETE em cascata das FKs não usa índice parcial. Ver plan.md, comentários da fase 1.
+- `carteira_mover_item` trava as duas carteiras antes do item (evita deadlock com `carteira_excluir`); `carteira_remover_itens` repete a autorização no DELETE.

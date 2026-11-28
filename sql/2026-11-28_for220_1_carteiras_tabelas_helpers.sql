@@ -77,8 +77,12 @@ create table public.carteira_itens (
 );
 create unique index carteira_itens_processo_uidx  on public.carteira_itens (carteira_id, processo_id)  where tipo = 'processo';
 create unique index carteira_itens_incidente_uidx on public.carteira_itens (carteira_id, incidente_id) where tipo = 'incidente';
-create index carteira_itens_processo_idx  on public.carteira_itens (processo_id)  where tipo = 'processo';   -- marca na grid + merges
-create index carteira_itens_incidente_idx on public.carteira_itens (incidente_id) where tipo = 'incidente';
+-- Índices NÃO parciais de propósito (desvio consciente do §2 da FOR-220, que os previa parciais): o DELETE em
+-- cascata que o Postgres dispara a partir de processos/incidentes é "where incidente_id = $1", sem o predicado
+-- tipo=..., e o planner não usa índice parcial ali → seq scan em carteira_itens a cada processo/incidente
+-- apagado (merges de legado, limpezas). Os índices cheios servem às marcas e aos merges do mesmo jeito.
+create index carteira_itens_processo_idx  on public.carteira_itens (processo_id);    -- FK cascade + marca na grid + merges
+create index carteira_itens_incidente_idx on public.carteira_itens (incidente_id);   -- idem
 
 create table public.usuarios_limites (
   user_id       uuid primary key references auth.users(id) on delete cascade,

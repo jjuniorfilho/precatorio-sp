@@ -27,7 +27,7 @@
 --   tipo_invalido      22023  (p_tipo fora de 'incidente'/'processo')
 --   owner_obrigatorio  22023  (service_role criando sem p_owner_id)
 --   owner_invalido     22023  (p_owner_id que não existe em auth.users)
---   conflito           40001  (item mudou de carteira durante o mover; repetir)
+--   conflito           40001  (item ou carteira mudou durante o mover; repetir)
 --
 -- Validação local: sql/sandbox/for220_validate_local.sh.
 --
@@ -380,6 +380,13 @@ begin
     perform public._carteira_lock(v_owner_orig);
   end if;
 
+  -- trava as carteiras ANTES do item (mesma ordem do cascade de um carteira_excluir concorrente: carteira → item),
+  -- evitando deadlock excluir × mover; carteira apagada no meio do caminho vira 'conflito' em vez de 23503
+  if (select count(*) from (select 1 from public.carteiras c where c.id in (v_carteira, p_destino)
+                             order by c.id for update) x) < 2 then
+    raise exception 'conflito' using errcode = '40001';
+  end if;
+
   select ci.* into v_item from public.carteira_itens ci where ci.id = p_item_id for update;
   if not found or v_item.carteira_id <> v_carteira then
     raise exception 'conflito' using errcode = '40001';
@@ -434,7 +441,13 @@ begin
     perform public._carteira_acesso(v_c);
   end loop;
 
-  delete from public.carteira_itens where id = any(coalesce(p_item_ids, '{}'::uuid[]));
+  -- a autorização vai junto no DELETE: se um admin mover o item para outra carteira entre a checagem e o
+  -- delete, a linha reavaliada deixa de casar e não é apagada
+  delete from public.carteira_itens ci
+   using public.carteiras c
+   where c.id = ci.carteira_id
+     and ci.id = any(coalesce(p_item_ids, '{}'::uuid[]))
+     and (c.owner_id = auth.uid() or coalesce(public.is_admin(), false));
   get diagnostics v_n = row_count;
   return v_n;
 end;

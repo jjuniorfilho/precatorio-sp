@@ -126,6 +126,8 @@ done
 eq "$(val "select has_table_privilege('service_role','public.usuarios_limites','insert')")" "t" \
    "service_role mantém escrita em usuarios_limites (server function da fase 8)"
 
+eq "$(val "select count(*) from pg_indexes where tablename = 'carteira_itens' and indexname in ('carteira_itens_processo_idx','carteira_itens_incidente_idx') and indexdef not like '% WHERE %'")" \
+   "2" "índices de processo_id/incidente_id não parciais (servem ao DELETE em cascata das FKs)"
 eq "$(val "select has_function_privilege('anon','public.is_parceiro()','execute') or has_function_privilege('anon','public.is_admin_or_parceiro()','execute')")" \
    "f" "anon sem EXECUTE nos helpers de papel"
 
@@ -215,6 +217,11 @@ contem "$(erro_como $U_PA parceiro "select * from carteira_adicionar('$CB', $(ar
 contem "$(erro_como $U_PA parceiro "select carteira_excluir('$CB')")" "42501|forbidden" "PA não exclui a de B"
 contem "$(erro_como $U_PA parceiro "select carteira_remover_itens(array['$ITEM_B']::uuid[])")" "42501|forbidden" "PA não remove item de B"
 contem "$(erro_como $U_PA parceiro "select carteira_mover_item('$ITEM_B','$CA')")" "42501|forbidden" "PA não move item de B para a própria"
+como $U_PA parceiro "select * from carteira_adicionar('$CA', $(arr $I42), 'incidente')" >/dev/null
+ITEM_A="$(val "select id from carteira_itens where carteira_id = '$CA' and incidente_id = '$I42'")"
+contem "$(erro_como $U_PA parceiro "select carteira_remover_itens(array['$ITEM_A','$ITEM_B']::uuid[])")" "42501|forbidden" "lote misto (próprio + alheio) no remover → 42501"
+eq "$(val "select count(*) from carteira_itens where id in ('$ITEM_A','$ITEM_B')")" "2" "… e nada do lote foi apagado (nem o próprio)"
+eq "$(como $U_PA parceiro "select carteira_remover_itens(array['$ITEM_A', gen_random_uuid()]::uuid[])")" "1" "remover só os próprios (id inexistente ignorado)"
 contem "$(erro_como $U_PA parceiro "select * from carteira_itens_listar(gen_random_uuid())")" "42501|forbidden" "carteira inexistente = forbidden (não enumera ids)"
 eq "$(val "select count(*) from carteira_itens where carteira_id = '$CB'")" "1" "… e a de B segue intacta"
 
