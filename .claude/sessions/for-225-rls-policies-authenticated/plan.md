@@ -4,49 +4,76 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
 
 Sequência: FASE 1 → 2 → 3 → 4 (cada fase depende da anterior; nada em paralelo — cap de 1 subagente).
 
-## FASE 1 — SQL principal [Não Iniciada ⏳]
+## FASE 1 — SQL principal [Completada ✅]
 
-### `sql/2026-11-28_for225_rls_admin_ou_crawler.sql` [Não Iniciada ⏳]
+### `sql/2026-11-28_for225_rls_admin_ou_crawler.sql` [Completada ✅]
 
-- Cabeçalho: evidência (pg_policies 2026-11-28), inventário resumido, ordem de aplicação (após FOR-221 passo 0 +
-  token renovado + FOR-221 passo 2), bloco `-- ROLLBACK-BEGIN` … `-- ROLLBACK-END` com as 13 policies antigas exatas.
-- `begin; set local role postgres; set local lock_timeout='15s';`
-- `DO` de pré-requisito: `to_regprocedure('public.is_admin_or_crawler()')` não nulo e
-  `has_function_privilege('authenticated', ..., 'EXECUTE')`; senão RAISE com "aplique a FOR-221 antes".
-- 13× `drop policy if exists <antiga>; drop policy if exists <nova>; create policy <tabela>_admin_ou_crawler ...`.
-- `DO` de auto-checagem (13 tabelas × 1 policy nova; nenhuma `qual='true'` p/ authenticated em `public`).
-- `commit;`
+- Cabeçalho: evidência (pg_policies 2026-11-28), inventário, ordem de aplicação, ROLLBACK exato entre
+  `-- ROLLBACK-BEGIN` / `-- ROLLBACK-END` (o sandbox extrai e executa esse bloco).
+- Transação; `set local role postgres`, `lock_timeout 15s`, `statement_timeout 60s`.
+- DO de pré-requisito: aborta com mensagem clara se `is_admin_or_crawler()` não existir OU se `authenticated` não
+  tiver EXECUTE nela (senão a policy negaria até admin/crawler).
+- 13× drop antiga + drop/create `<tabela>_admin_ou_crawler` `FOR ALL TO authenticated USING/WITH CHECK
+  ((select public.is_admin_or_crawler()))`.
+- Auto-checagem: 1 policy por tabela, a nova; RLS ligado; nenhuma policy `true` para authenticated/public em `public`.
 
-## FASE 2 — Sandbox local [Não Iniciada ⏳]
+## FASE 2 — Sandbox local [Completada ✅]
 
-### `sql/sandbox/for225_validate_local.sh` (porta 54363) [Não Iniciada ⏳]
+### `sql/sandbox/for225_validate_local.sh` (porta 54363) [Completada ✅]
 
-- Papéis Supabase (anon, authenticated, service_role BYPASSRLS), `auth.jwt()` idêntico, `sb.try()` (molde FOR-221).
-- Cria as 13 tabelas (colunas mínimas, `id` + 1 coluna) com RLS e as policies ATUAIS (catálogo vivo).
-- Testa ANTES do apply: abortar sem helper (pré-requisito) → policies intactas.
-- Cria `is_admin`/`is_admin_or_crawler` iguais à FOR-221 (+ grants), aplica o SQL.
-- Matriz em todas as 13 tabelas: admin/crawler S/I/U/D ok; parceiro e sem papel SELECT 0 e I/U/D negados
-  (INSERT = erro 42501 de RLS; UPDATE/DELETE = 0 linhas afetadas, que é como o Postgres responde a USING falso);
-  anon negado por grant? (no Supabase anon TEM grant; então SELECT 0 / INSERT 42501); service_role ok.
-- Snapshot do catálogo antes; rollback extraído do cabeçalho → snapshot idêntico; reaplicar 2x → mesmo estado.
-- Teste pós-aplicação (FASE 3) executado no sandbox: relatório esperado.
-- EXPLAIN em incidentes como crawler mostra InitPlan (função avaliada 1x).
+Saída (2026-11-28, postgres@15, 106 checagens ✔, exit 0) — resumida (a matriz 13 tabelas × 6 papéis foi colapsada):
 
-## FASE 3 — Teste pós-aplicação [Não Iniciada ⏳]
+```
+✔ antes: 13 policies abertas (como prod) (13)
+✔ antes: parceiro lê/escreve processos (o furo) (S=2 I=ok U=2 D=2)
+✔ sem helper: aborta com mensagem clara
+✔ sem helper: catálogo de policies intacto (t)
+✔ sem EXECUTE: aborta com mensagem clara
+✔ sem EXECUTE: catálogo de policies intacto (t)
+✔ aplicado: 13 policies *_admin_ou_crawler (13)
+✔ aplicado: nenhuma policy true p/ authenticated (0)
+✔ policies fora do escopo intocadas (2)
+✔ <13 tabelas> admin|crawler|service_role      (S=2 I=ok U=2 D=2)          ← 39 linhas
+✔ <13 tabelas> parceiro|login sem papel|anon   (S=0 I=negado U=0 D=0)      ← 39 linhas
+✔ authenticated sem claims (S=0 I=negado U=0 D=0)
+✔ controle: leads admin-only continua igual (S=0 I=negado U=0 D=0)
+✔ plano usa InitPlan para is_admin_or_crawler()
+✔ teste pós-aplicação: 0 falha(s)
+   FOR-225 TESTE: 0 falha(s), 84 ok
+   admin/crawler/service_role: escrita coleta_runs insert=ok update=1 delete=1
+   parceiro/login sem papel/anon: escrita coleta_runs insert=negado update=0 delete=0
+✔ teste pós-aplicação não deixou escrita (0)
+✔ teste pós-aplicação não apagou linha real (2)
+✔ reaplicar: mesmo catálogo (idempotente) (t)
+✔ rollback: policies idênticas às de antes (t)
+✔ rollback: comportamento antigo de volta (S=2 I=ok U=2 D=2)
+✔ teste pós-aplicação acusa as policies antigas (28 falha(s))
+✔ rollback reexecutado: idempotente (t)
+✔ reaplicar após rollback: mesmo estado (t)
+✔ FOR-225 sandbox: tudo OK
+```
 
-### `sql/2026-11-28_for225_teste_pos_aplicacao.sql` [Não Iniciada ⏳]
+## FASE 3 — Teste pós-aplicação [Completada ✅]
 
-- Um `DO`; por papel (admin, crawler, parceiro, sem papel, anon): `set local role` + `request.jwt.claims` via set_config;
-  por tabela: `select count(*) from (select 1 from t limit 1)`; escrita só em tabelas pequenas e via SAVEPOINT
-  (bloco BEGIN…EXCEPTION, que é savepoint implícito): `update t set <col>=<col> where false`? — não prova nada.
-  Usar INSERT sabidamente inválido não. Decisão: escrita testada com `DELETE ... WHERE ctid = (select ctid ... limit 1)`
-  dentro de sub-bloco que SEMPRE termina em RAISE (rollback garantido), medindo `ROW_COUNT`.
-  Para parceiro: INSERT em `djen_link_diag`/`coleta_runs` deve dar 42501.
-- Termina em `RAISE EXCEPTION` com o relatório (rollback por construção).
-- `statement_timeout` local curto.
+### `sql/2026-11-28_for225_teste_pos_aplicacao.sql` [Completada ✅]
 
-## FASE 4 — Docs e fechamento [Não Iniciada ⏳]
+- Um DO; papéis admin, crawler, service_role, parceiro, login sem papel, anon (set_config role + claims).
+- Leitura: `select 1 from <t> limit 1` nas 13 tabelas; esperado = linha de base do postgres (quem pode) ou 0.
+- Escrita só em `coleta_runs`: quem pode insere/altera/apaga a PRÓPRIA linha de teste (sub-bloco desfeito);
+  quem não pode: INSERT 42501, UPDATE/DELETE numa linha real → 0 linhas (invisível, nada travado).
+- Termina em RAISE EXCEPTION com relatório; `statement_timeout 30s`, `lock_timeout 2s`.
 
-### `critical-rules.md` +1 linha na seção 1 (sem colidir com o hunk do PR #60) [Não Iniciada ⏳]
-### Registrar saída do sandbox aqui [Não Iniciada ⏳]
+## FASE 4 — Docs e fechamento [Em Progresso ⏰]
+
+### `critical-rules.md` +1 linha na seção 1 [Completada ✅]
+Linha inserida após "SEMPRE usar RLS"; `git merge-tree` com `origin/fleet/for-221-rpcs-anon-seguranca` (PR #60): sem conflito.
+
 ### fleet-gate + code-reviewer [Não Iniciada ⏳]
+
+### Comentários
+- Usei `(select fn())` e não a chamada nua: `is_admin_or_crawler` é sql security definer (nunca inlinada); sem o
+  sub-select seria avaliada por linha em incidentes/andamentos. Confirmado InitPlan no EXPLAIN do sandbox.
+- UPDATE/DELETE de parceiro não dão erro, dão 0 linhas (é assim que USING falso responde no Postgres). INSERT dá 42501.
+- Achados FORA do escopo (não corrigidos; ver context.md): `precatorios_bkp_fonte_null_20261108` com CPF/CNPJ,
+  RLS desligado e SELECT para anon; MVs `mv_processos_agrupado`/`mv_advogado_carteira`/`mv_resumo_descobertas`
+  com SELECT para anon/authenticated (MV não tem RLS).
