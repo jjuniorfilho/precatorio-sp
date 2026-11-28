@@ -192,6 +192,15 @@ eq "$(val "select count(*) from pg_proc where proname='is_admin'")" "0" "drift: 
 psql_ -d sandbox -c "DROP FUNCTION public.fn_nao_classificada()"
 ok "drift detectado e abortado: $(grep -o 'fora da classificação[^.]*' <<<"$out" | head -1)"
 
+# ---- View que chama função a fechar: EXECUTE seria checado contra quem consulta → apply aborta ---
+psql_ -d sandbox -c "CREATE VIEW public.v_usa_where AS SELECT public._where_processo_incidente(null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null) AS w"
+if out=$(PGOPTIONS='-c for221.sandbox=on' psql_ -d sandbox -f "$ROOT/sql/2026-11-28_for221_1_revoke_e_guards.sql" 2>&1); then
+  falha "apply deveria abortar com view dependente de função a fechar"
+fi
+grep -q "usada por view/policy/default/índice" <<<"$out" || falha "mensagem de dependência ausente: $out"
+psql_ -d sandbox -c "DROP VIEW public.v_usa_where"
+ok "view que usa função a fechar detectada e apply abortado"
+
 # ---- Apply (2x = idempotência) -------------------------------------------------------------------
 echo "--- apply"
 PGOPTIONS='-c for221.sandbox=on' psql_ -d sandbox -f "$ROOT/sql/2026-11-28_for221_1_revoke_e_guards.sql" 2>&1 | grep -E "NOTICE|ERRO|ERROR" || true
@@ -296,9 +305,18 @@ ok "teste pós-aplicação: 0 falhas"
 
 # ---- Rollback -------------------------------------------------------------------------------------
 echo "--- rollback"
+# simula hotfix/FOR-222 DEPOIS da FOR-221: função com guard alterada (RETURN 8). O rollback não pode desfazer o hotfix.
+psql_ -d sandbox <<'SQL'
+CREATE OR REPLACE FUNCTION public.requeue_failed(p_origem text) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = public AS $f$BEGIN
+  perform public.assert_admin(); /* FOR-221 guard */ RETURN 8; END$f$;
+SQL
 rb=$(psql_ -d sandbox -At -f "$ROOT/sql/2026-11-28_for221_9_rollback.sql" 2>&1)
-eq "$(grep -v NOTICE <<<"$rb" | grep -cv '^[[:space:]]*$' || true)" "0" "rollback: conferência final do arquivo 9 sem divergências"
-eq "$(val "select count(*) from sb.pre a full join (select p.oid::regprocedure::text fn, p.prosrc, (select array_agg(x::text order by x::text) from unnest(coalesce(p.proacl, acldefault('f', p.proowner))) x) acl from pg_proc p where pronamespace='public'::regnamespace and prokind='f') b using (fn) where a.prosrc is distinct from b.prosrc or a.acl is distinct from b.acl")" "0" "rollback: prosrc e ACL de todas as funções idênticos ao pré-apply"
+eq "$(grep -v NOTICE <<<"$rb" | grep -v '^[[:space:]]*$' | tr '\n' ' ' | sed 's/ *$//')" "requeue_failed(text)" "rollback: conferência do arquivo 9 só aponta a função alterada depois da FOR-221"
+grep -q "requeue_failed(text) foi alterada depois da FOR-221" <<<"$rb" && ok "rollback: avisou que manteve o hotfix" || falha "rollback sem NOTICE do hotfix: $rb"
+eq "$(val "select public.requeue_failed(null)")" "8" "rollback: hotfix preservado (RETURN 8)"
+eq "$(val "select position('FOR-221' in prosrc) from pg_proc where proname='requeue_failed'")" "0" "rollback: hotfix sem o guard"
+eq "$(val "select count(*) from sb.pre a full join (select p.oid::regprocedure::text fn, p.prosrc, (select array_agg(x::text order by x::text) from unnest(coalesce(p.proacl, acldefault('f', p.proowner))) x) acl from pg_proc p where pronamespace='public'::regnamespace and prokind='f') b using (fn) where fn <> 'requeue_failed(text)' and (a.prosrc is distinct from b.prosrc or a.acl is distinct from b.acl)")" "0" "rollback: prosrc e ACL idênticos ao pré-apply (todas exceto a do hotfix)"
 eq "$(val "select count(*) from (select defaclnamespace, defaclacl::text acl from pg_default_acl where defaclrole='postgres'::regrole and defaclobjtype='f' except select * from sb.pre_defacl) x")$(val "select count(*) from (select * from sb.pre_defacl except select defaclnamespace, defaclacl::text from pg_default_acl where defaclrole='postgres'::regrole and defaclobjtype='f') x")" "00" "rollback: default privileges como antes"
 eq "$(val "select count(*) from pg_proc where proname in ('is_admin','is_admin_or_crawler','is_internal_call','assert_admin','assert_admin_or_crawler')")" "0" "rollback: helpers removidos"
 eq "$(try anon "$ANON" "select public.contar_processos_incidente(p_q => '00')")" "ok" "rollback: comportamento antigo de volta (anon executa)"

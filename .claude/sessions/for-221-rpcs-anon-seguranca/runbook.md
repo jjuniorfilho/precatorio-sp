@@ -36,6 +36,12 @@ SQL Editor: `sql/2026-11-28_for221_1_revoke_e_guards.sql` (uma transação; idem
 - Esperado: NOTICE `FOR-221: ok — guard em 54 funções, 56 fechadas`.
 - Se aparecer `fora da classificação (drift …)` ou `não existe mais em public`: alguém criou/apagou função desde
   2026-11-28. **Nada foi aplicado** (a transação foi desfeita). Classifique a função nova no bloco 3 do arquivo e rode de novo.
+- Se aparecer `usada por view/policy/default/índice` ou `policy chama função a fechar`: idem, nada aplicado; reclassifique
+  essa função como `admin`/`worker` (fica com authenticated + guard) ou ajuste o objeto dependente.
+
+Efeito colateral conhecido: o default global faz com que funções criadas DEPOIS pelo `postgres` em **qualquer** schema
+(inclusive por `CREATE/ALTER EXTENSION ... UPDATE`) nasçam sem `EXECUTE` para `PUBLIC`. Se uma extensão atualizada
+parar de funcionar para `authenticated`, conceda o grant pontual.
 
 ## 4. Conferir (até ~15 min depois)
 1. SQL Editor: `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql` → a mensagem de ERRO é o relatório; o topo deve ser

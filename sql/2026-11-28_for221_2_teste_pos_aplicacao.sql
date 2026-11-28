@@ -92,6 +92,47 @@ begin
     end if;
   end loop;
 
+  -- Varredura: TODA função com guard chamada por um login sem papel (e as de admin pelo crawler) tem de
+  -- responder 'forbidden'. Argumentos todos null — o guard roda antes de qualquer acesso a dado. Pega guard
+  -- ausente, removido por um redeploy, ou injetado num lugar que não executa.
+  if to_regclass('for221_backup.classificacao') is not null then
+    for c in
+      select p.oid::regprocedure::text as fn, cl.classe,
+             format('select %s(%s)', p.oid::regproc,
+                    coalesce((select string_agg('null', ', ') from generate_series(1, p.pronargs)), '')) as chamada
+        from pg_proc p
+        join for221_backup.classificacao cl on cl.nome = p.proname and cl.classe in ('admin', 'worker')
+       where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
+       order by 1
+    loop
+      foreach v_got in array case when c.classe = 'admin' then array[k_semp, k_crawl] else array[k_semp] end loop
+        begin
+          perform set_config('request.jwt.claims', v_got, true);
+          perform set_config('role', 'authenticated', true);
+          execute c.chamada;
+          v_state := 'ok';
+          perform set_config('role', 'none', true);
+        exception when others then
+          get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+          if v_state = '42501' and v_msg = 'forbidden' then v_state := 'forbidden';
+          else v_state := 'erro ' || v_state || ': ' || left(v_msg, 100); end if;
+        end;
+        perform set_config('role', 'none', true);
+        perform set_config('request.jwt.claims', '', true);
+        if v_state = 'forbidden' then
+          v_ok := v_ok + 1;
+        else
+          v_falhas := v_falhas + 1;
+          v_rep := v_rep || format(E'\n✘  varredura %-40s %s → esperado forbidden, obtido %s', c.fn,
+                                   case when v_got = k_crawl then 'crawler' else 'sem papel' end, v_state);
+        end if;
+      end loop;
+    end loop;
+    v_rep := v_rep || format(E'\n·  varredura do guard: %s funções (admin: sem papel + crawler; worker: sem papel)',
+      (select count(*) from pg_proc p join for221_backup.classificacao cl on cl.nome = p.proname
+        where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and cl.classe in ('admin', 'worker')));
+  end if;
+
   -- Inventário de privilégios (catálogo)
   select count(*) into v_n
     from pg_proc p

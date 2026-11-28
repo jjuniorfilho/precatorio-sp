@@ -322,6 +322,28 @@ begin
     end if;
   end loop;
 
+  -- 4.2b chamadores que NÃO são trigger: EXECUTE é checado contra o usuário que consulta quando a função é usada
+  --      em view/MV, policy, default/generated, check ou índice. Fechar uma delas quebraria leitura/escrita do
+  --      authenticated. Em 2026-11-28 só havia triggers (pg_depend); aborta se isso mudou.
+  select string_agg(format('%s ← %s %s', d.refobjid::regprocedure, d.classid::regclass, d.objid), '; ') into v_txt
+    from pg_depend d
+    join pg_proc p on p.oid = d.refobjid
+    join for221_backup.classificacao c on c.nome = p.proname and c.classe = 'fechada'
+   where d.refclassid = 'pg_proc'::regclass
+     and p.pronamespace = 'public'::regnamespace
+     and d.classid in ('pg_rewrite'::regclass, 'pg_policy'::regclass, 'pg_attrdef'::regclass,
+                       'pg_constraint'::regclass, 'pg_class'::regclass);
+  if v_txt is not null then
+    raise exception 'FOR-221: função a fechar é usada por view/policy/default/índice (EXECUTE do chamador): %', v_txt;
+  end if;
+  select string_agg(format('%s.%s', pol.tablename, pol.policyname), ', ') into v_txt
+    from pg_policies pol
+    join for221_backup.classificacao c on c.classe = 'fechada'
+     and (coalesce(pol.qual, '') || ' ' || coalesce(pol.with_check, '')) ~ ('\m' || c.nome || '\s*\(');
+  if v_txt is not null then
+    raise exception 'FOR-221: policy chama função a fechar: %', v_txt;
+  end if;
+
   -- 4.3 guard (a partir da definição viva). Comentário de BLOCO de propósito: um `--` engoliria o resto da
   --     linha se o corpo original tiver código na mesma linha do `begin` / começar sem quebra de linha.
   for r in select p.oid, p.proname, l.lanname, p.prosrc,

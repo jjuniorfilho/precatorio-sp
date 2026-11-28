@@ -183,6 +183,20 @@ O `PUBLIC` vem do default **global** do Postgres, não da entrada do schema; por
 - Tabelas com policy `TO authenticated USING (true)` (processos, incidentes, partes, andamentos, cumprimentos,
   djen_depre) seguem legíveis por qualquer login — fora do escopo, mas **bloqueador para a FOR-220** (parceiro).
 
+## 8b. Decisões pós-revisão (code-reviewer)
+- **Funções novas continuam executáveis por `authenticated` por default** (só `PUBLIC`/`anon` saem). Revogar também
+  `authenticated` no default faria toda RPC nova do Lovable falhar no /admin até alguém lembrar do grant; a FOR-220
+  já prevê guard em toda RPC nova. Compensação: regra 1b em `critical-rules.md` + varredura do guard no teste pós-aplicação.
+- **Guard só existe no catálogo vivo:** os arquivos antigos de `sql/` das 54 funções não têm a linha. Redeploy a partir
+  deles remove o guard em silêncio (o grant de `authenticated` fica). Mitigação: regra 1b + o teste pós-aplicação varre
+  todas as 54 (login sem papel → `forbidden`) e acusa guard ausente. Atualizar os arquivos-fonte fica como follow-up.
+- Default global (`revoke execute on functions from public` para o role `postgres`) vale para **todos os schemas**,
+  inclusive objetos de extensão criados/atualizados pelo `postgres` depois. Registrado no runbook.
+- Pré-checagens adicionadas ao apply: aborta se função a fechar for usada por view/MV/policy/default/check/índice
+  (EXECUTE seria checado contra quem consulta). Prod 2026-11-28: nenhuma (pg_depend só triggers; nenhuma policy chama função de public).
+- Rollback: não sobrescreve função alterada depois da FOR-221 (só tira o guard); backup mais antigo por assinatura;
+  helpers mantidos se outra função ainda os usa.
+
 ## 9. Premissas
 - `request.jwt.claims` sempre presente em chamadas via PostgREST (anon inclusive) — padrão do Supabase.
 - `crawler@` é o único login não-admin hoje (consulta em `auth.users`: 4 logins, 3 `admin`).

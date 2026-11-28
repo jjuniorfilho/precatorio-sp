@@ -80,8 +80,9 @@ Cenários:
 ✔ drift: transação desfeita (nada mudou) (ok)
 ✔ drift: helpers também desfeitos (0)
 ✔ drift detectado e abortado: fora da classificação (drift desde 2026-11-28): fn_nao_classificada()
+✔ view que usa função a fechar detectada e apply abortado
 --- apply
-psql:sql/2026-11-28_for221_1_revoke_e_guards.sql:440: NOTICE:  FOR-221: ok — guard em 11 funções, 8 fechadas (prod esperado: 54 e 56)
+psql:sql/2026-11-28_for221_1_revoke_e_guards.sql:462: NOTICE:  FOR-221: ok — guard em 11 funções, 8 fechadas (prod esperado: 54 e 56)
 ✔ aplicado 2x sem erro (idempotente)
 ✔ guard injetado 1 vez só (contar_processos_incidente) (1)
 ✔ backup guarda a versão SEM guard mesmo após 2º apply (0)
@@ -165,7 +166,7 @@ begin
 ✔ authenticated executa só 13 no sandbox (11 com guard presentes + is_admin + is_admin_or_crawler) (13)
 ✔ função nova: sem anon/PUBLIC; com authenticated e service_role (falsetruetrue)
 --- sql/2026-11-28_for221_2_teste_pos_aplicacao.sql
-psql:sql/2026-11-28_for221_2_teste_pos_aplicacao.sql:117: ERROR:  FOR-221 TESTE: 0 falha(s), 22 ok
+psql:sql/2026-11-28_for221_2_teste_pos_aplicacao.sql:158: ERROR:  FOR-221 TESTE: 0 falha(s), 39 ok
 
 ✔  anon                     contar_processos_incidente               negado
 ·  anon                     buscar_processo_detalhe                  ausente (pulado)
@@ -191,13 +192,17 @@ psql:sql/2026-11-28_for221_2_teste_pos_aplicacao.sql:117: ERROR:  FOR-221 TESTE:
 ✔  service_role             coleta_config_listar                     ok
 ✔  postgres sem JWT (cron)  contar_processos_incidente               ok
 ✔  postgres sem JWT (cron)  is_internal_call                         ok
+·  varredura do guard: 11 funções (admin: sem papel + crawler; worker: sem papel)
 ✔  catálogo: 0 funções de public (dono postgres) executáveis por anon
 ·  catálogo: 13 funções executáveis por authenticated (esperado 56 em prod: 54 com guard + is_admin + is_admin_or_crawler)
-CONTEXT:  PL/pgSQL function inline_code_block line 99 at RAISE
+CONTEXT:  PL/pgSQL function inline_code_block line 140 at RAISE
 ✔ teste pós-aplicação: 0 falhas
 --- rollback
-✔ rollback: conferência final do arquivo 9 sem divergências (0)
-✔ rollback: prosrc e ACL de todas as funções idênticos ao pré-apply (0)
+✔ rollback: conferência do arquivo 9 só aponta a função alterada depois da FOR-221 (requeue_failed(text))
+✔ rollback: avisou que manteve o hotfix
+✔ rollback: hotfix preservado (RETURN 8) (8)
+✔ rollback: hotfix sem o guard (0)
+✔ rollback: prosrc e ACL idênticos ao pré-apply (todas exceto a do hotfix) (0)
 ✔ rollback: default privileges como antes (00)
 ✔ rollback: helpers removidos (0)
 ✔ rollback: comportamento antigo de volta (anon executa) (ok)
@@ -207,9 +212,17 @@ CONTEXT:  PL/pgSQL function inline_code_block line 99 at RAISE
 TODOS OS CENÁRIOS PASSARAM
 ```
 
-## FASE 3 [Em Progresso ⏰] — Revisão
-- `fleet-gate.sh`; um code-reviewer (1 subagente por vez); corrigir achados; colar saída do sandbox aqui.
+## FASE 3 [Completada ✅] — Revisão
+- `fleet-gate.sh`: nenhum gate configurado no repo (nada a verificar).
+- code-reviewer (1 subagente): sem bug de corrupção/bypass. Achados tratados:
+  1. (médio) pré-checagem de chamadores não-trigger (view/MV/policy/default/check/índice) → adicionada ao apply + teste no sandbox; prod conferido (nenhum).
+  2. (médio) guard some em redeploy a partir dos arquivos antigos → regra 1b em critical-rules.md + varredura de TODAS as funções com guard no teste pós-aplicação. Atualizar os arquivos-fonte: follow-up.
+  3. (médio) função nova segue aberta para authenticated por default → decisão registrada (architecture §8b) + regra 1b.
+  4. (baixo) rollback sobrescrevia hotfix posterior → agora só tira o guard; cenário no sandbox.
+  5. (baixo) rollback derrubava helpers ainda usados → agora mantém e avisa.
+  6. (baixo) guard dentro de comentário/string → coberto pela varredura do teste pós-aplicação (detecta, não previne).
+  7. (baixo) backup duplicado por assinatura → rollback usa o mais antigo.
 
-## FASE 4 [Não Iniciada ⏳] — Pre-PR e PR
+## FASE 4 [Em Progresso ⏰] — Pre-PR e PR
 - `/engineer:pre-pr` (branch-* um de cada vez), `/engineer:pr` base `main`, conta gh `jjuniorfilho`.
 - Runbook no corpo do PR e em `runbook.md` da sessão.
