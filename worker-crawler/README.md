@@ -305,3 +305,10 @@ SQL (aplicar em ordem no SQL Editor do banco do worker): `sql/2026-09-28_for173_
 (`git pull`, `npm install`, `pm2 restart` do processo do worker). Inspecionar:
 `select * from pagamentos_consultas_progresso order by atualizado_em desc;`
 
+
+## Execução autogerenciada (reinício e início automáticos)
+
+`node dist/supervisor.js` (ou `npm run supervisor`) sobe o worker e o sobe de novo sempre que ele sair, em qualquer SO, sem pm2.
+- **Reciclagem planejada:** o worker sai com código 0 entre dois lotes quando `MAX_RSS_MB` (padrão 1200) ou `MAX_UPTIME_HOURS` (padrão 24) é ultrapassado; o supervisor reinicia na hora. Nada fica preso em `processando`.
+- **Crash:** reinício com backoff de 2 s até 60 s (zera depois de 30 s rodando bem).
+- **Iniciar com a máquina:** Windows -> `infra\windows\instalar-tarefa.ps1` (tarefa agendada no boot, como SYSTEM). Linux -> `pm2 start dist/supervisor.js --name ...` + `pm2 startup` + `pm2 save` (com pm2, o supervisor é opcional: o `autorestart` do pm2 já faz o mesmo papel).

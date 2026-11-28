@@ -4,6 +4,7 @@ import { getSession, getRequisitorioSession, isDepre, type Session } from "./esa
 import { crawlSeed, crawlRequisitorio, SenhaProcessoError } from "./crawl.js";
 import { supabase, ensureAuth, claimJobs, completeJob, skipJobSegredoJustica, failJob, classifyProcesso, persistTree, persistRequisitorio, enqueueJob, resetOrfaosCrawlerQueue, parkAsEproc, vincularNumeroDepreReverso } from "./supabase.js";
 import { startHttpServer } from "./http-server.js";
+import { motivoReciclar } from "./reciclar.js";
 import { classificarErro } from "./erro-categoria.js";
 import type { QueueJob } from "./types.js";
 
@@ -285,6 +286,16 @@ async function main(): Promise<void> {
       await sleep(CIRCUITO_COOLDOWN_MS);
     } else if (processed === 0) {
       await sleep(config.pollEmptyMs);
+    }
+
+    // Entre lotes (nada em "processando"): recicla o processo se passou do limite de memória/uptime.
+    const motivo = motivoReciclar(
+      { rssBytes: process.memoryUsage().rss, uptimeMs: process.uptime() * 1000 },
+      { maxRssMb: config.maxRssMb, maxUptimeHours: config.maxUptimeHours },
+    );
+    if (motivo) {
+      console.log(`[reciclar] ${motivo} — saindo para o supervisor subir um processo novo`);
+      process.exit(0);
     }
   }
 }

@@ -41,6 +41,10 @@ export const config = {
   loopEnabled: (process.env.LOOP_ENABLED ?? "true") !== "false",
 
   concurrency: num("CONCURRENCY", 3),
+  // Auto-reciclagem (ver reciclar.ts): o worker sai entre lotes quando passa de um destes limites e o
+  // supervisor (supervisor.ts / pm2) sobe outro. 0 desliga. O worker vaza ~12 MB/h, então 24h ~ 300 MB.
+  maxRssMb: num("MAX_RSS_MB", 1200),
+  maxUptimeHours: num("MAX_UPTIME_HOURS", 24),
   delayMs: num("DELAY_MS", 400),
   requestTimeoutMs: num("REQUEST_TIMEOUT_MS", 15_000),
   maxHttpRetry: num("MAX_HTTP_RETRY", 3),
