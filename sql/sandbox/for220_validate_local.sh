@@ -111,6 +111,10 @@ grant execute on function public.is_admin(), public.is_admin_or_crawler() to aut
 EOF
 ok "stub da FOR-221 (is_admin/is_admin_or_crawler) criado"
 
+saida="$(psql_ -d sandbox -f "$SQL2" 2>&1 || true)"
+contem "$saida" "Aplique o SQL 1" "SQL 2 antes do SQL 1 aborta com mensagem clara"
+eq "$(val "select to_regprocedure('public.carteira_listar(uuid,boolean)') is null")" "t" "… e não cria nenhuma RPC"
+
 psql_ -d sandbox -f "$SQL1" >/dev/null
 ok "SQL 1 aplicado"
 
@@ -139,6 +143,10 @@ U_PC=00000000-0000-0000-0000-0000000000b3
 U_PD=00000000-0000-0000-0000-0000000000b4
 U_PE=00000000-0000-0000-0000-0000000000b5
 U_PM=00000000-0000-0000-0000-0000000000b6
+U_PF=00000000-0000-0000-0000-0000000000b7
+# papel forjado em user_metadata (o usuário edita o próprio user_metadata; só app_metadata vale)
+FORJ_ADM="$(printf '{"sub":"%s","role":"authenticated","user_metadata":{"role":"admin"}}' "$U_PA")"
+FORJ_PAR="$(printf '{"sub":"%s","role":"authenticated","user_metadata":{"role":"parceiro"}}' "$U_PA")"
 U_CRW=00000000-0000-0000-0000-0000000000c1
 
 eq "$(como $U_PA parceiro "select public.is_parceiro()")" "t" "is_parceiro() = true com role parceiro"
@@ -147,6 +155,8 @@ eq "$(como $U_ADM admin "select public.is_admin_or_parceiro()")" "t" "is_admin_o
 eq "$(como $U_PA parceiro "select public.is_admin_or_parceiro()")" "t" "is_admin_or_parceiro(): parceiro"
 eq "$(como $U_CRW crawler "select public.is_admin_or_parceiro()")" "f" "is_admin_or_parceiro(): crawler barrado"
 eq "$(run authenticated '{"role":"authenticated"}' "select public.is_admin_or_parceiro()")" "f" "is_admin_or_parceiro(): logado sem papel barrado"
+eq "$(run authenticated "$FORJ_ADM" "select public.is_admin_or_parceiro()")" "f" \
+   "papel forjado em user_metadata (editável pelo usuário) não vale"
 eq "$(run service_role "$SR_C" "select public.is_admin_or_parceiro()")" "t" "is_admin_or_parceiro(): service_role (admin pela FOR-221)"
 contem "$(run anon "$ANON_C" "select t.err('select public.is_admin_or_parceiro()')")" "42501|permission denied" "anon não executa is_admin_or_parceiro()"
 contem "$(erro_como $U_PA parceiro "select * from public.carteiras")" "42501|permission denied" "parceiro não lê a tabela carteiras direto"
@@ -164,7 +174,7 @@ insert into auth.users (id, email, raw_app_meta_data) values
   ('$U_PA','pa@x','{"role":"parceiro"}'), ('$U_PB','pb@x','{"role":"parceiro"}'),
   ('$U_PC','pc@x','{"role":"parceiro"}'), ('$U_PD','pd@x','{"role":"parceiro"}'),
   ('$U_PE','pe@x','{"role":"parceiro"}'), ('$U_PM','pm@x','{"role":"parceiro"}'),
-  ('$U_CRW','crw@x','{"role":"crawler"}');
+  ('$U_PF','pf@x','{"role":"parceiro"}'), ('$U_CRW','crw@x','{"role":"crawler"}');
 insert into processos (id, processo_codigo, cnj) values
   ('00000000-0000-0000-0000-000000000001','P1','1000001-00.2020.8.26.0053'),
   ('00000000-0000-0000-0000-000000000002','P2','1000002-00.2020.8.26.0053'),
@@ -235,6 +245,10 @@ eq "$(como $U_ADM admin "select inseridos from carteira_adicionar('$CB', $(arr $
 
 contem "$(erro_como $U_CRW crawler "select * from carteira_listar()")" "42501|forbidden" "crawler barrado"
 contem "$(run authenticated '{"role":"authenticated"}' "select t.err('select * from carteira_listar()')")" "42501|forbidden" "logado sem papel barrado"
+contem "$(run authenticated "$FORJ_ADM" "select t.err('select * from carteira_listar(p_todas => true)')")" "42501|forbidden" \
+   "user_metadata.role=admin forjado não lista todas"
+contem "$(run authenticated "$FORJ_PAR" "select t.err(\$q\$select carteira_criar('x')\$q\$)")" "42501|forbidden" \
+   "user_metadata.role=parceiro forjado não cria carteira"
 contem "$(run anon "$ANON_C" "select t.err('select * from carteira_listar()')")" "42501|permission denied" "anon sem EXECUTE (barrado antes do guard)"
 contem "$(run service_role "$SR_C" "select t.err(\$q\$select carteira_criar('X')\$q\$)")" "22023|owner_obrigatorio" "service_role sem p_owner_id não cria carteira sem dono"
 contem "$(erro_como $U_ADM admin "select carteira_criar('X', gen_random_uuid())")" "22023|owner_invalido" "admin criando para usuário inexistente → owner_invalido"
@@ -270,6 +284,13 @@ eq "$(val "select carteira_id||':'||tipo||':'||processo_id from carteira_itens w
 contem "$(erro_como $U_PA parceiro "select carteira_mover_item('$IT_PROC','$CB')")" "42501|forbidden" "parceiro não move para carteira alheia"
 como $U_PA parceiro "select carteira_excluir('$CA2')" >/dev/null
 eq "$(val "select count(*) from carteira_itens where carteira_id = '$CA2'")" "0" "excluir carteira leva os itens em cascata"
+PX1="$(como $U_PA parceiro "select carteira_criar('Px1')")"
+PX2="$(como $U_PA parceiro "select carteira_criar('Px2')")"
+como $U_PA parceiro "select * from carteira_adicionar('$PX1', $(arr $I11), 'processo')" >/dev/null
+como $U_PA parceiro "select * from carteira_adicionar('$PX2', $(arr $I12), 'processo')" >/dev/null
+IT_PX="$(val "select id from carteira_itens where carteira_id = '$PX1'")"
+eq "$(como $U_PA parceiro "select carteira_mover_item('$IT_PX','$PX2')")" "ja_existia_no_destino" "mover item de PROCESSO que já está no destino → dedup (NULL-safe)"
+eq "$(val "select count(*) from carteira_itens where carteira_id = '$PX2' and processo_id = '00000000-0000-0000-0000-000000000001'")/$(val "select count(*) from carteira_itens where id = '$IT_PX'")" "1/0" "… 1 no destino, origem apagada"
 
 echo "-- limites"
 C1="$(como $U_PC parceiro "select carteira_criar('C1')")"
@@ -303,6 +324,17 @@ eq "$(como $U_ADM admin "select inseridos from carteira_adicionar('$CADM', $(arr
 CADM2="$(run service_role "$SR_C" "select carteira_criar('De outro admin', '$U_ADM2')")"
 eq "$(como $U_ADM admin "select inseridos from carteira_adicionar('$CADM2', $(arr $I11), 'incidente')")" "1" "admin agindo na carteira de OUTRO admin: dono admin = sem limite"
 contem "$(run service_role "$SR_C" "select t.err(\$q\$select * from carteira_adicionar('$C2', $(arr $I41), 'incidente')\$q\$)")" "P0001|limite_itens|0|8" "service_role também respeita o limite do dono"
+val "update usuarios_limites set max_itens = 9 where user_id = '$U_PC'" >/dev/null
+eq "$(como $U_ADM admin "select carteira_mover_item('$IT_ADM','$C2')")" "movido" "mover entre donos com exatamente 1 vaga → movido (sem off-by-one)"
+IT_ADM2="$(val "select id from carteira_itens where carteira_id = '$CADM' limit 1")"
+contem "$(erro_como $U_ADM admin "select carteira_mover_item('$IT_ADM2','$C2')")" "P0001|limite_itens|0|9" "… o próximo estoura (cabem 0)"
+F1="$(como $U_PF parceiro "select carteira_criar('F1')")"
+val "insert into usuarios_limites (user_id, max_itens) values ('$U_PF', 1)" >/dev/null
+eq "$(como $U_PF parceiro "select inseridos||'/'||ja_existiam from carteira_adicionar('$F1', $(arr $I31 $I32 $I33 $I34 $I35), 'processo')")" "1/0" \
+   "limite com p_tipo=processo: 5 incidentes de P3 = 1 item"
+contem "$(erro_como $U_PF parceiro "select * from carteira_adicionar('$F1', $(arr $I11 $I41), 'processo')")" "P0001|limite_itens|0|1" "processo: cheio → cabem 0"
+val "update usuarios_limites set max_itens = 2 where user_id = '$U_PF'" >/dev/null
+contem "$(erro_como $U_PF parceiro "select * from carteira_adicionar('$F1', $(arr $I11 $I41), 'processo')")" "P0001|limite_itens|1|2" "processo: 2 processos novos com cabe 1 → rejeitado (detail=1)"
 
 echo "-- concorrência (duas sessões psql em paralelo no mesmo dono, max_itens=4, 3 itens cada)"
 corrida() {  # corrida <uid> <carteira> → imprime o total final de itens do dono
@@ -345,6 +377,17 @@ eq "$(como $U_PM parceiro "select string_agg(right(incidente_id::text,3)||'>'||n
 eq "$(como $U_ADM admin "select string_agg(nome, ',' order by nome) from carteira_marcas($(arr $I21 $I31))")" "Adm" "marcas do admin: só a carteira dele com I21 (as M1/M2 do parceiro não aparecem)"
 eq "$(como $U_PB parceiro "select string_agg(nome, ',') from carteira_marcas($(arr $I11 $I21))")" "Beta Adm,Beta Adm" "marcas de PB: só as carteiras dele"
 eq "$(run service_role "$SR_C" "select count(*) from carteira_marcas($(arr $I21))")" "0" "service_role (sem usuário) não tem marcas"
+
+echo "-- FKs em cascata (muda a fixture: fica no fim)"
+antes="$(como $U_PM parceiro "select qtd_itens from carteira_listar() where nome = 'M1'")"
+val "delete from incidentes where id = '$I21'" >/dev/null
+eq "$(val "select count(*) from carteira_itens where incidente_id = '$I21'")" "0" "apagar incidente leva os itens avulsos dele"
+eq "$(como $U_PM parceiro "select qtd_itens from carteira_listar() where nome = 'M1'")" "$((antes - 1))" "… e qtd_itens da carteira cai"
+val "delete from incidentes where processo_id = '00000000-0000-0000-0000-000000000001'; delete from processos where id = '00000000-0000-0000-0000-000000000001'" >/dev/null
+eq "$(val "select count(*) from carteira_itens where processo_id = '00000000-0000-0000-0000-000000000001'")" "0" "apagar processo leva os itens de processo"
+val "insert into usuarios_limites (user_id, max_itens) values ('$U_PM', 10)" >/dev/null
+val "delete from auth.users where id = '$U_PM'" >/dev/null
+eq "$(val "select count(*) from carteiras where owner_id = '$U_PM'")/$(val "select count(*) from usuarios_limites where user_id = '$U_PM'")" "0/0" "apagar usuário leva carteiras e limites"
 
 echo
 echo "FOR-222 / FOR-220 SQL 1+2 sandbox: TODOS OS CENÁRIOS OK"

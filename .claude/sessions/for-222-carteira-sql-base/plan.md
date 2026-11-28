@@ -41,7 +41,7 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
 - **Marcas:** avulso, via processo e ambos; só carteiras do usuário logado (admin não vê as do parceiro nas marcas).
 
 ### Comentários:
-- Saída do sandbox (`bash sql/sandbox/for220_validate_local.sh`, 2026-11-28): **116 ✔, 0 ✘, "TODOS OS CENÁRIOS OK"**. Resumo por bloco:
+- Saída do sandbox (`bash sql/sandbox/for220_validate_local.sh`, 2026-11-28): **132 ✔, 0 ✘, "TODOS OS CENÁRIOS OK"** (116 na 1ª versão + 16 do pre-PR). Resumo por bloco:
   - F1: pré-requisito FOR-221 (aborta), RLS on/sem policy nas 3 tabelas, anon/authenticated sem privilégio apesar do default privileges, service_role mantém escrita em `usuarios_limites`, `is_parceiro`/`is_admin_or_parceiro` por papel (admin ✔, parceiro ✔, crawler ✘, sem papel ✘, service_role ✔), anon sem EXECUTE, índices não parciais.
   - Privilégios: 9 RPCs anon ✘ / authenticated ✔; 4 helpers internos sem EXECUTE.
   - Isolamento: PA não lista/lê/renomeia/adiciona/exclui/remove/move na de B (42501), nem com `p_owner_id`/`p_todas`; lote misto no remover → 42501 e nada apagado; id inexistente = forbidden; admin lista (`p_owner_id`, `p_todas`), lê, renomeia e adiciona na de B; crawler e logado sem papel → 42501; anon → permission denied; service_role sem dono → `owner_obrigatorio`; dono inexistente → `owner_invalido`.
@@ -63,3 +63,5 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
 - `/engineer:pre-pr` (branch-* um de cada vez) → `/engineer:pr` base `main`, conta `jjuniorfilho`. Não mover status no Linear.
 
 ### Comentários:
+- Pre-PR: `branch-master-docs-checker` — alinhado; único desalinhamento é a spec mãe da FOR-220 (§2 e §12) ainda dizer "índices parciais". Não editada aqui (fica no checkout principal; cabe ao lead).
+- Pre-PR: `test-planner-branch` — 6 lacunas, todas cobertas: (1) **bug real**: o SQL 2 aplicava sem o SQL 1 (plpgsql só valida na 1ª chamada) → guard de pré-requisito no SQL 2 + teste; (2) papel forjado em `user_metadata` não vale; (3) FKs em cascata (incidente, processo, usuário); (4) limite com `p_tipo='processo'`; (5) mover item de processo já no destino (dedup NULL-safe); (6) mover entre donos com exatamente 1 vaga (off-by-one).

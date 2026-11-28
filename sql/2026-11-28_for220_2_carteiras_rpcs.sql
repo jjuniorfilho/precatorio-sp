@@ -46,6 +46,18 @@ begin;
 set local role postgres;
 set local lock_timeout = '15s';
 
+-- Pré-requisito: SQL 1 (plpgsql só valida o corpo na 1ª chamada; sem isto as RPCs nasceriam quebradas)
+do $$
+begin
+  if to_regclass('public.carteiras') is null or to_regclass('public.carteira_itens') is null
+     or to_regclass('public.usuarios_limites') is null
+     or to_regprocedure('public.is_admin_or_parceiro()') is null then
+    raise exception 'FOR-222: tabelas/helpers de carteira não existem. Aplique o SQL 1 (sql/2026-11-28_for220_1_carteiras_tabelas_helpers.sql) antes deste arquivo.'
+      using errcode = 'P0001';
+  end if;
+end;
+$$;
+
 -- ---------------------------------------------------------------------------------------------------
 -- 0. Helpers internos (não são RPC: sem EXECUTE para anon/authenticated)
 -- ---------------------------------------------------------------------------------------------------
