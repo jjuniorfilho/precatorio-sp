@@ -90,3 +90,15 @@ Linha inserida após "SEMPRE usar RLS"; `git merge-tree` com `origin/fleet/for-2
 - Achados FORA do escopo (não corrigidos; ver context.md): `precatorios_bkp_fonte_null_20261108` com CPF/CNPJ,
   RLS desligado e SELECT para anon; MVs `mv_processos_agrupado`/`mv_advogado_carteira`/`mv_resumo_descobertas`
   com SELECT para anon/authenticated (MV não tem RLS).
+
+## FASE 5 — Pre-PR [Completada ✅]
+
+- branch-master-docs-checker: atualizados `backend-conventions.md` (RLS das 13 tabelas + nota de que `precatorios`
+  hoje é admin-only) e `frontend-lovable.md` (checklist de RLS). **Pendente de propósito (conflito com PR #60):**
+  `critical-rules.md:14` ("precatorios é pública") e o exemplo `admin_read_funnel ... USING (true)` em
+  `backend-conventions.md` (~l.168), que estão dentro/colados nos hunks da FOR-221. Corrigir depois do merge do #60.
+- test-planner-branch: sandbox agora cobre upsert (crawler ok / parceiro negado), cadeia de trigger invoker
+  partes→incidentes como crawler, e o ramo "linha real" do teste pós-aplicação (antes ficava vazio porque todas as
+  linhas eram 'running'). Teste pós-aplicação ganhou informativos: logins por `app_metadata.role` e funções invoker
+  executáveis por authenticated que citam as tabelas. Sandbox final: 114 ✔, exit 0.
+- Sem teste node de texto do SQL (o sandbox executa o arquivo real).

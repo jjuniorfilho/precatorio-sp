@@ -56,6 +56,23 @@ begin
     v_rep := v_rep || format(E'\n   %-22s %s', v_t, coalesce(v_msg, 'NENHUMA'));
   end loop;
 
+  -- ---- informativo: quem vai bater nas policies -------------------------------------------------------
+  if to_regclass('auth.users') is not null then
+    execute $q$select string_agg(coalesce(r, '(sem papel)') || '=' || n, ', ' order by r)
+                 from (select raw_app_meta_data ->> 'role' as r, count(*) as n from auth.users group by 1) s$q$
+       into v_msg;
+    v_rep := v_rep || E'\n-- logins por app_metadata.role (o worker TEM de estar em crawler ou admin): ' || coalesce(v_msg, '-');
+  end if;
+  -- funções SECURITY INVOKER executáveis por authenticated que citam as 13 tabelas: rodam com a RLS de quem chama
+  -- (parceiro → 0 linhas). Só para conferência; triggers/cron não entram aqui se não tiverem EXECUTE.
+  select string_agg(p.oid::regprocedure::text, ', ') into v_msg
+    from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and not p.prosecdef and p.prokind = 'f'
+     and p.prorettype <> 'trigger'::regtype
+     and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+     and p.prosrc ~* ('\m(' || array_to_string(v_tabelas, '|') || ')\M');
+  v_rep := v_rep || E'\n-- funções invoker executáveis por authenticated que citam as tabelas: ' || coalesce(v_msg, 'nenhuma');
+
   -- ---- linha de base (como postgres: dono, BYPASSRLS) ------------------------------------------------
   foreach v_t in array v_tabelas loop
     execute format('select count(*) from (select 1 from public.%I limit 1) s', v_t) into v_vis;

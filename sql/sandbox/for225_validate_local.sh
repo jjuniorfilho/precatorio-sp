@@ -75,6 +75,24 @@ CREATE FUNCTION sb.snap() RETURNS text LANGUAGE sql AS $$
                     E'\n' order by tablename, policyname)
     from pg_policies where schemaname = 'public'
 $$;
+-- Executa SQL arbitrário como <papel>/<claims>, desfaz e devolve ok | negado (42501) | erro.
+CREATE FUNCTION sb.exec(p_papel text, p_claims text, p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_state text; v_res text;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', p_claims, true);
+    PERFORM set_config('role', p_papel, true);
+    EXECUTE p_sql;
+    v_res := 'ok';
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = '__volta__';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> '__volta__' THEN
+      GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE;
+      v_res := CASE WHEN v_state = '42501' THEN 'negado' ELSE 'erro ' || v_state || ': ' || SQLERRM END;
+    END IF;
+  END;
+  RETURN v_res;
+END $$;
 -- Executa S/I/U/D numa tabela como <papel>/<claims>, desfaz tudo e devolve "S=<n> I=<ok|negado> U=<n> D=<n>".
 -- Cada tabela do sandbox tem 2 linhas e colunas (id uuid default, c text).
 CREATE FUNCTION sb.matriz(p_papel text, p_claims text, p_tab text) RETURNS text LANGUAGE plpgsql AS $$
@@ -119,8 +137,19 @@ for t in "${TABELAS[@]}"; do
   else
     psql_ -d sandbox -c "CREATE TABLE public.$t (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), c text)"
   fi
-  psql_ -d sandbox -c "INSERT INTO public.$t (c) VALUES ('a'), ('b'); ALTER TABLE public.$t ENABLE ROW LEVEL SECURITY"
+  psql_ -d sandbox -c "INSERT INTO public.$t (id, c) VALUES ('00000000-0000-0000-0000-000000000001', 'a'), (gen_random_uuid(), 'b');
+                       ALTER TABLE public.$t ENABLE ROW LEVEL SECURITY"
 done
+# uma linha de coleta_runs fora de 'running' (o teste pós-aplicação usa essa linha real no ramo "quem não pode")
+psql_ -d sandbox -c "UPDATE public.coleta_runs SET status = 'sucesso' WHERE c = 'a'"
+# cadeia de trigger INVOKER como em prod (trg_partes_qtd_* → recalcula_qtd_partes_ativas → UPDATE incidentes):
+# a escrita do crawler em partes precisa passar também pela RLS de incidentes
+psql_ -d sandbox <<'EOT'
+create function public.sb_partes_toca_incidentes() returns trigger language plpgsql as $$
+begin update public.incidentes set c = c; return null; end $$;
+create trigger sb_partes_toca_incidentes after insert on public.partes for each statement
+  execute function public.sb_partes_toca_incidentes();
+EOT
 
 psql_ -d sandbox <<'EOF'
 create policy admin_all_andamentos on public.andamentos as permissive for all to authenticated using (true) with check (true);
@@ -197,6 +226,12 @@ for t in "${TABELAS[@]}"; do
   eq "$(val "select sb.matriz('authenticated', '$SEMPAPEL', '$t')")" "S=0 I=negado U=0 D=0" "$t login sem papel"
   eq "$(val "select sb.matriz('anon', '$ANON', '$t')")"              "S=0 I=negado U=0 D=0" "$t anon"
 done
+# upsert (caminho real do worker): INSERT ... ON CONFLICT DO UPDATE
+UPS="insert into public.processos (id, c) values ('00000000-0000-0000-0000-000000000001', 'up') on conflict (id) do update set c = excluded.c"
+eq "$(val "select sb.exec('authenticated', '$CRAWLER', \$q\$$UPS\$q\$)")"  "ok"     "upsert crawler"
+eq "$(val "select sb.exec('authenticated', '$PARCEIRO', \$q\$$UPS\$q\$)")" "negado" "upsert parceiro"
+# cadeia de trigger invoker partes → incidentes, como crawler
+eq "$(val "select sb.exec('authenticated', '$CRAWLER', \$q\$insert into public.partes (c) values ('t'); do \$d\$ begin if (select count(*) from public.incidentes where c = 'a') <> 1 then raise exception 'x'; end if; end \$d\$\$q\$)")" "ok" "crawler insere partes (trigger invoker atualiza incidentes)"
 # JWT sem claims (authenticated sem request.jwt.claims) também nega
 eq "$(val "select sb.matriz('authenticated', '', 'incidentes')")" "S=0 I=negado U=0 D=0" "authenticated sem claims"
 # o parceiro não consegue "mudar" uma linha para dentro (WITH CHECK) nem ler via UPDATE ... RETURNING
@@ -219,6 +254,8 @@ grep -q "FOR-225 TESTE: 0 falha(s)" "$TMP/teste.log" && ok "teste pós-aplicaç�
 echo "--- relatório do teste pós-aplicação (sandbox) ---"; sed -n '/FOR-225 TESTE/,/CONTEXT/p' "$TMP/teste.log" | grep -v CONTEXT | head -60
 eq "$(val "select count(*) from public.coleta_runs where rotina = '__for225_teste__'")" "0" "teste pós-aplicação não deixou escrita"
 eq "$(val "select count(*) from public.coleta_runs")" "2" "teste pós-aplicação não apagou linha real"
+eq "$(val "select count(*) from public.coleta_runs where c = 'a' and status = 'sucesso'")" "1" "linha real usada no ramo 'quem não pode' intacta"
+grep -q "insert=negado update=0 delete=0" "$TMP/teste.log" && ok "ramo UPDATE/DELETE de linha real executou (0 linhas)" || falha "ramo de linha real não executou"
 
 # ---- 7. Idempotência ------------------------------------------------------------------------------
 psql_ -d sandbox -f "$SQL" >/dev/null
