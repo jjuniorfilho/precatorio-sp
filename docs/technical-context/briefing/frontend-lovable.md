@@ -292,5 +292,5 @@ const { data, error } = await supabase.auth.signInWithPassword({ email, password
 
 **Checklist:**
 - [ ] Criar usuário admin no Supabase Auth
-- [ ] Configurar RLS: tabelas admin acessíveis apenas por `auth.role() = 'authenticated'`
+- [ ] Configurar RLS: tabelas admin acessíveis apenas por `(select public.is_admin())` (ou `is_admin_or_crawler()` nas tabelas do worker) — nunca só `authenticated`/`USING (true)` (FOR-225)
 - [ ] Frontend: substituir localStorage mock por `supabase.auth`
