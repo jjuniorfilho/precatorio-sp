@@ -13,6 +13,20 @@
 - Tabela `precatorios` é pública (dados DEPRE são públicos)
 - Tabelas `leads`, `tokens`, `funnel_events` são privadas: leitura e alteração só admin. Exceção estreita: o `anon` pode apenas **inserir** em `leads` (cadastro do site, com `lgpd_consent = true`; a policy `anon_insert_leads` bloqueia `origem = 'avulso'`, `criado_por` e `documento`) e em `funnel_events` (tracking)
 
+### 1b. Funções/RPCs no schema `public` (FOR-221)
+- **NUNCA** dar `EXECUTE` a `anon`/`PUBLIC` em função de `public`. Desde a FOR-221 o default já nasce sem eles, mas
+  função nova continua executável por **qualquer login** (`authenticated`) → toda RPC nova que um login chama
+  **precisa** de guard na 1ª linha: plpgsql `perform public.assert_admin();` (ou `assert_admin_or_crawler()`),
+  sql `select public.assert_admin();` como 1ª instrução. A RPC com esse guard tem de ser `SECURITY DEFINER` com
+  `set search_path = public` (os `assert_*` não são executáveis por `authenticated`); em RPC `SECURITY INVOKER` use
+  `if not public.is_admin() then raise exception 'forbidden' using errcode = '42501'; end if;` (`is_admin()`/
+  `is_admin_or_crawler()` são executáveis por `authenticated`). Papéis vêm de `app_metadata.role` (`admin`, `crawler`;
+  `service_role` conta como admin). Função só de cron/trigger/interna: `revoke execute ... from authenticated`.
+- **Ao recriar (`CREATE OR REPLACE`) qualquer uma das 54 RPCs com guard a partir de um arquivo antigo de `sql/`,
+  inclua a linha do guard** — o `CREATE OR REPLACE` mantém o grant de `authenticated` e o guard some em silêncio.
+  Lista: `for221_backup.classificacao` (classe `admin`/`worker`). Conferência: `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`
+  (varre todas e acusa guard ausente).
+
 ### 2. Busca tolerante a formato
 - **SEMPRE** normalizar input antes de buscar: remover `.`, `-`, `/`, espaços
 - Aceitar processo com e sem pontuação: `0122089-09.2025.8.26.0500` = `01220890920258260500`
