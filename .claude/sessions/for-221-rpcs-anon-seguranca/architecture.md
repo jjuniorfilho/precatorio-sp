@@ -74,9 +74,9 @@ dentro de trigger não pode virar "admin".
 
 Para cada função da lista de guard, no momento do apply:
 1. `v_src := prosrc`; se já contém `FOR-221 guard`, pula (idempotente).
-2. plpgsql: insere `perform public.assert_X(); -- FOR-221 guard` logo após o primeiro `begin` do corpo
+2. plpgsql: insere `perform public.assert_X(); /* FOR-221 guard */` logo após o primeiro `begin` do corpo
    (conferido em prod: nas 25 plpgsql o texto antes do 1º `begin` é só `declare …`).
-   sql: insere `select public.assert_X(); -- FOR-221 guard` como **primeira instrução** do corpo.
+   sql: insere `select public.assert_X(); /* FOR-221 guard */` como **primeira instrução** do corpo.
 3. `v_def := pg_get_functiondef(oid)`; troca a ocorrência única de `prosrc` por `v_new_src` (`overlay`);
    `execute v_def`. `CREATE OR REPLACE` mantém dono, ACL, `SET search_path`, `SET statement_timeout`, volatilidade.
 4. Backup (`for221_backup.funcoes`: assinatura, def, acl) **antes** de qualquer mudança, `on conflict do nothing`
