@@ -12,14 +12,14 @@ function num(name: string, def: number): number {
   return Number.isFinite(n) ? n : def;
 }
 
-export type JobTipo = "depre" | "comum";
+export type JobTipo = "depre" | "comum" | "backfill";
 
 /** Valor inválido derruba na subida: melhor que um worker "comum" digitado errado puxar tudo. */
 function jobTipoFromEnv(v: string | undefined): JobTipo | undefined {
   const t = v?.trim().toLowerCase();
   if (!t) return undefined;
-  if (t === "depre" || t === "comum") return t;
-  throw new Error(`JOB_TIPO inválido: "${v}" — use "depre", "comum" ou deixe vazio.`);
+  if (t === "depre" || t === "comum" || t === "backfill") return t;
+  throw new Error(`JOB_TIPO inválido: "${v}" — use "depre", "comum", "backfill" ou deixe vazio.`);
 }
 
 export const config = {
