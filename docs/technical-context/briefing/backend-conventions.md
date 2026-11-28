@@ -158,6 +158,37 @@ CREATE POLICY "admin_read_funnel"
 
 ---
 
+## Funções/RPCs: grants e guards (FOR-221)
+
+Regra obrigatória em [critical-rules.md §1b](./critical-rules.md). Helpers (todos `stable`, `security definer`, `set search_path = public`):
+
+| Helper | Verdadeiro quando | EXECUTE | Uso |
+|---|---|---|---|
+| `public.is_admin()` | `app_metadata.role = 'admin'` **ou** JWT `role = 'service_role'` | authenticated, service_role | RLS e RPC `SECURITY INVOKER` |
+| `public.is_admin_or_crawler()` | `is_admin()` **ou** `app_metadata.role = 'crawler'` | authenticated, service_role | idem |
+| `public.is_internal_call()` | sem JWT (pg_cron, SQL Editor, conexão direta) **ou** dentro de trigger | service_role | só dentro dos `assert_*` — **NÃO usar em RLS** |
+| `public.assert_admin()` / `assert_admin_or_crawler()` | falha com `raise 'forbidden'` (`42501`) se não for o papel nem chamada interna | service_role | guard de RPC |
+
+- Em policy, prefira `(select public.is_admin())` — o subselect vira initplan (avaliado 1x por query, não por linha).
+- **Guard na 1ª linha** de toda RPC que um login chama. Como `authenticated` não executa os `assert_*`, a RPC com
+  guard **tem** de ser `SECURITY DEFINER` + `set search_path = public`:
+  ```sql
+  -- plpgsql: logo após o 1º begin
+  perform public.assert_admin(); /* FOR-221 guard */
+  -- sql: como 1ª instrução do corpo
+  select public.assert_admin(); /* FOR-221 guard */
+  ```
+  Não converta `sql` → `plpgsql` só para pôr o guard: muda o cache de plano (e `sql security definer` nunca é
+  inlinada, então o `select` extra não altera o plano).
+- Função só de cron/trigger/interna: `revoke execute ... from authenticated` (trigger não exige EXECUTE de quem dispara).
+- Default privileges do role `postgres`: função nova nasce **sem** `PUBLIC`/`anon`, mas **com** `authenticated` — por
+  isso o guard é obrigatório em RPC nova.
+- Schema `for221_backup` (backup de definição/ACL + `classificacao` das RPCs `admin`/`worker`) não é exposto pelo PostgREST.
+- Conferência (varre todas as RPCs com guard e acusa guard ausente):
+  [`sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`](../../../sql/2026-11-28_for221_2_teste_pos_aplicacao.sql).
+
+---
+
 ## Nomenclatura
 
 | Tipo | Padrão | Exemplo |

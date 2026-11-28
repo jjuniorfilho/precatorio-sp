@@ -14,6 +14,12 @@
 --   as "negado" nem executam (o Postgres barra no privilégio antes).
 -- =====================================================================================================
 
+-- Timeouts: se algum guard estiver inefetivo, a varredura executaria o corpo real com argumentos null (desfeito no
+-- RAISE final, mas segurando locks até lá). Estes limites cortam isso cedo.
+begin;  -- set local: os limites morrem com a transação (que o RAISE final aborta)
+set local statement_timeout = '30s';
+set local lock_timeout = '2s';
+
 do $for221_teste$
 declare
   c        record;
@@ -156,3 +162,5 @@ begin
   raise exception E'FOR-221 TESTE: % falha(s), % ok\n%', v_falhas, v_ok, v_rep;
 end
 $for221_teste$;
+
+rollback;  -- só alcançado se o DO não levantar (não deveria)

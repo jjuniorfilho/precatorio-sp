@@ -82,7 +82,7 @@ Cenários:
 ✔ drift detectado e abortado: fora da classificação (drift desde 2026-11-28): fn_nao_classificada()
 ✔ view que usa função a fechar detectada e apply abortado
 --- apply
-psql:sql/2026-11-28_for221_1_revoke_e_guards.sql:462: NOTICE:  FOR-221: ok — guard em 11 funções, 8 fechadas (prod esperado: 54 e 56)
+psql:sql/2026-11-28_for221_1_revoke_e_guards.sql:473: NOTICE:  FOR-221: ok — guard em 11 funções, 8 fechadas (prod esperado: 54 e 56)
 ✔ aplicado 2x sem erro (idempotente)
 ✔ guard injetado 1 vez só (contar_processos_incidente) (1)
 ✔ backup guarda a versão SEM guard mesmo após 2º apply (0)
@@ -166,7 +166,7 @@ begin
 ✔ authenticated executa só 13 no sandbox (11 com guard presentes + is_admin + is_admin_or_crawler) (13)
 ✔ função nova: sem anon/PUBLIC; com authenticated e service_role (falsetruetrue)
 --- sql/2026-11-28_for221_2_teste_pos_aplicacao.sql
-psql:sql/2026-11-28_for221_2_teste_pos_aplicacao.sql:158: ERROR:  FOR-221 TESTE: 0 falha(s), 39 ok
+psql:sql/2026-11-28_for221_2_teste_pos_aplicacao.sql:164: ERROR:  FOR-221 TESTE: 0 falha(s), 39 ok
 
 ✔  anon                     contar_processos_incidente               negado
 ·  anon                     buscar_processo_detalhe                  ausente (pulado)
@@ -224,5 +224,12 @@ TODOS OS CENÁRIOS PASSARAM
   7. (baixo) backup duplicado por assinatura → rollback usa o mais antigo.
 
 ## FASE 4 [Em Progresso ⏰] — Pre-PR e PR
+
+### Pre-PR [Completada ✅]
+- branch-master-docs-checker: regra 1b exigia SECURITY DEFINER implícito → explicitado (+ alternativa INVOKER com is_admin()); context.md recopiou critical-rules; backend-conventions ganhou seção "Funções/RPCs: grants e guards (FOR-221)" (documentation-writer).
+- branch-code-reviewer: não existe neste repo; a revisão foi a do code-reviewer da Fase 3.
+- test-planner-branch: (a) checagem de trigger INVOKER chamando função a fechar → adicionada ao apply (prod: nenhuma — sync_em_cumprimento_* não chamam funções; trg_partes_qtd_* chamam recalcula_qtd_partes_ativas, que fica aberta com guard);
+  (b) timeouts transacionais no teste pós-aplicação (varredura com corpo real se um guard estiver inefetivo); (c) runbook: conferir que todo login do /admin tem role=admin e todo worker usa crawler@.
+  Não feito (registrado como não verificado): rodar a injeção sobre as 54 definições reais no sandbox (só 9 vivas + 2 sintéticas); mitigado pela pré-checagem só-leitura em prod (begin/ocorrência/overload) e pela varredura do teste pós-aplicação.
 - `/engineer:pre-pr` (branch-* um de cada vez), `/engineer:pr` base `main`, conta gh `jjuniorfilho`.
 - Runbook no corpo do PR e em `runbook.md` da sessão.

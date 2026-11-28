@@ -343,6 +343,17 @@ begin
   if v_txt is not null then
     raise exception 'FOR-221: policy chama função a fechar: %', v_txt;
   end if;
+  -- trigger SECURITY INVOKER roda como quem escreve na tabela (ex.: worker = authenticated): se o corpo chamar uma
+  -- função a fechar, a escrita passaria a falhar com permission denied (pg_depend não vê chamadas dentro do corpo).
+  select string_agg(format('%s → %s', t.proname, c.nome), ', ') into v_txt
+    from pg_proc t
+    join for221_backup.classificacao c on c.classe = 'fechada' and c.nome <> t.proname
+   where t.pronamespace = 'public'::regnamespace and not t.prosecdef
+     and t.prorettype = 'trigger'::regtype
+     and t.prosrc ~ ('\m' || c.nome || '\s*\(');
+  if v_txt is not null then
+    raise exception 'FOR-221: trigger INVOKER chama função a fechar: %', v_txt;
+  end if;
 
   -- 4.3 guard (a partir da definição viva). Comentário de BLOCO de propósito: um `--` engoliria o resto da
   --     linha se o corpo original tiver código na mesma linha do `begin` / começar sem quebra de linha.

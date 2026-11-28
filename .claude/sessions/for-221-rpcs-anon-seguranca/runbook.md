@@ -8,6 +8,10 @@ rollback no passo 5).
 SQL Editor: `sql/2026-11-28_for221_0_crawler_app_metadata.sql`
 (ou Admin API: `PUT /auth/v1/admin/users/<uuid>` com `{"app_metadata":{"role":"crawler"}}`).
 Esperado: `crawler@forjuris.com.br | crawler`. Anote a hora (T1).
+Confira também que **todo login humano que usa o /admin tem `role = admin`** (o gate do /admin no front só checa
+`isAuthenticated`; sem o papel, toda tela passa a dar `forbidden`). A conferência do arquivo 0 lista todos; em
+2026-11-28 eram 3 `admin` + o `crawler@`. E que todos os workers (VPS, Mac, Windows/`dist-pacotes`) usam
+`ADMIN_EMAIL=crawler@forjuris.com.br` (ou `SUPABASE_SERVICE_ROLE_KEY`).
 
 ## 2. Workers renovarem o token
 O worker (`worker-crawler/src/supabase.ts`) cria o client com `autoRefreshToken: true` quando roda sem
