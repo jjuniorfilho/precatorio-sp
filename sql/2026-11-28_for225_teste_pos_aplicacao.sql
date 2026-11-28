@@ -32,6 +32,8 @@ declare
   c          record;
   v_t        text;
   v_base     jsonb := '{}';
+  v_ctid     jsonb := '{}';   -- uma linha real por tabela (lida como dono), testada por ctid: Tid Scan instantâneo
+  v_tid      tid;
   v_vis      integer;
   v_esp      integer;
   v_run      uuid;
@@ -75,8 +77,14 @@ begin
 
   -- ---- linha de base (como postgres: dono, BYPASSRLS) ------------------------------------------------
   foreach v_t in array v_tabelas loop
-    execute format('select count(*) from (select 1 from public.%I limit 1) s', v_t) into v_vis;
+    -- Uma linha real (como dono, BYPASSRLS) e depois cada papel lê ESSA linha por ctid. Antes era
+    -- `select 1 from t limit 1` também para os papéis sem acesso: com a policy negando, o Postgres
+    -- varre a tabela inteira para concluir "0 linhas" e `andamentos` (milhões) estourava o
+    -- statement_timeout em prod (2026-11-28). Por ctid é Tid Scan: instantâneo e prova a mesma regra.
+    execute format('select ctid from public.%I limit 1', v_t) into v_tid;
+    v_vis := case when v_tid is null then 0 else 1 end;
     v_base := v_base || jsonb_build_object(v_t, v_vis);
+    if v_tid is not null then v_ctid := v_ctid || jsonb_build_object(v_t, v_tid::text); end if;
     if v_vis = 0 then
       v_rep := v_rep || format(E'\n·  %s está VAZIA: a leitura dela não prova nada (não testado)', v_t);
     end if;
@@ -100,10 +108,19 @@ begin
     -- leitura
     foreach v_t in array v_tabelas loop
       v_esp := case when c.pode then (v_base ->> v_t)::int else 0 end;
+      -- ctid fresco, lido como dono logo antes de trocar o papel: o worker pode atualizar a linha
+      -- (ctid muda) entre a linha de base e aqui, o que daria falso "admin não vê".
+      if v_ctid ? v_t then
+        execute format('select ctid from public.%I limit 1', v_t) into v_tid;
+      end if;
       begin
         perform set_config('request.jwt.claims', c.claims, true);
         perform set_config('role', c.papel, true);
-        execute format('select count(*) from (select 1 from public.%I limit 1) s', v_t) into v_vis;
+        if v_ctid ? v_t and v_tid is not null then
+          execute format('select count(*) from public.%I where ctid = %L::tid', v_t, v_tid::text) into v_vis;
+        else
+          v_vis := 0;  -- tabela vazia: nada a provar (já sinalizado na linha de base)
+        end if;
         v_msg := v_vis::text;
         raise exception using errcode = 'P0001', message = '__for225_volta__';
       exception when others then
