@@ -27,6 +27,7 @@
 --   tipo_invalido      22023  (p_tipo fora de 'incidente'/'processo')
 --   owner_obrigatorio  22023  (service_role criando sem p_owner_id)
 --   owner_invalido     22023  (p_owner_id que não existe em auth.users)
+--   lote_grande        22023  detail = 500 (teto de ids por chamada em adicionar/remover_itens/marcas)
 --   conflito           40001  (item ou carteira mudou durante o mover; repetir)
 --
 -- Validação local: sql/sandbox/for220_validate_local.sh.
@@ -38,7 +39,7 @@
 --     public.carteira_adicionar(uuid, uuid[], text), public.carteira_mover_item(uuid, uuid),
 --     public.carteira_remover_itens(uuid[]), public.carteira_itens_listar(uuid), public.carteira_marcas(uuid[]),
 --     public._carteira_guard(), public._carteira_acesso(uuid), public._carteira_limites(uuid),
---     public._carteira_lock(uuid);
+--     public._carteira_lock(uuid), public._carteira_max_lote(), public._carteira_checa_lote(uuid[]);
 --   commit;
 -- =====================================================================================================
 
@@ -114,6 +115,31 @@ begin
 end;
 $$;
 
+-- Teto técnico de ids por chamada (decisão de 2026-11-28), independente do limite comercial do login.
+create or replace function public._carteira_max_lote()
+returns int
+language sql
+immutable
+security definer
+set search_path = public
+as $$
+  select 500
+$$;
+
+create or replace function public._carteira_checa_lote(p_ids uuid[])
+returns void
+language plpgsql
+immutable
+security definer
+set search_path = public
+as $$
+begin
+  if coalesce(cardinality(p_ids), 0) > public._carteira_max_lote() then
+    raise exception 'lote_grande' using errcode = '22023', detail = public._carteira_max_lote()::text;
+  end if;
+end;
+$$;
+
 create or replace function public._carteira_lock(p_owner uuid)
 returns void
 language sql
@@ -125,7 +151,7 @@ as $$
 $$;
 
 revoke all on function public._carteira_guard(), public._carteira_acesso(uuid), public._carteira_limites(uuid),
-                       public._carteira_lock(uuid)
+                       public._carteira_lock(uuid), public._carteira_max_lote(), public._carteira_checa_lote(uuid[])
   from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------
@@ -295,6 +321,7 @@ declare
   v_ins    int := 0;
 begin
   perform public._carteira_guard();
+  perform public._carteira_checa_lote(p_incidente_ids);   -- antes de lock/escrita
   if p_tipo is null or p_tipo not in ('incidente', 'processo') then
     raise exception 'tipo_invalido' using errcode = '22023';
   end if;
@@ -447,6 +474,7 @@ declare
   v_n int;
 begin
   perform public._carteira_guard();
+  perform public._carteira_checa_lote(p_item_ids);
   for v_c in
     select distinct ci.carteira_id from public.carteira_itens ci where ci.id = any(coalesce(p_item_ids, '{}'::uuid[]))
   loop
@@ -509,6 +537,7 @@ declare
   v_uid uuid := auth.uid();
 begin
   perform public._carteira_guard();
+  perform public._carteira_checa_lote(p_incidente_ids);
   if v_uid is null then
     return;
   end if;

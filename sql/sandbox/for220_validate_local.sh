@@ -144,6 +144,7 @@ U_PD=00000000-0000-0000-0000-0000000000b4
 U_PE=00000000-0000-0000-0000-0000000000b5
 U_PM=00000000-0000-0000-0000-0000000000b6
 U_PF=00000000-0000-0000-0000-0000000000b7
+U_PG=00000000-0000-0000-0000-0000000000b8
 # papel forjado em user_metadata (o usuário edita o próprio user_metadata; só app_metadata vale)
 FORJ_ADM="$(printf '{"sub":"%s","role":"authenticated","user_metadata":{"role":"admin"}}' "$U_PA")"
 FORJ_PAR="$(printf '{"sub":"%s","role":"authenticated","user_metadata":{"role":"parceiro"}}' "$U_PA")"
@@ -174,7 +175,7 @@ insert into auth.users (id, email, raw_app_meta_data) values
   ('$U_PA','pa@x','{"role":"parceiro"}'), ('$U_PB','pb@x','{"role":"parceiro"}'),
   ('$U_PC','pc@x','{"role":"parceiro"}'), ('$U_PD','pd@x','{"role":"parceiro"}'),
   ('$U_PE','pe@x','{"role":"parceiro"}'), ('$U_PM','pm@x','{"role":"parceiro"}'),
-  ('$U_PF','pf@x','{"role":"parceiro"}'), ('$U_CRW','crw@x','{"role":"crawler"}');
+  ('$U_PF','pf@x','{"role":"parceiro"}'), ('$U_PG','pg@x','{"role":"parceiro"}'), ('$U_CRW','crw@x','{"role":"crawler"}');
 insert into processos (id, processo_codigo, cnj) values
   ('00000000-0000-0000-0000-000000000001','P1','1000001-00.2020.8.26.0053'),
   ('00000000-0000-0000-0000-000000000002','P2','1000002-00.2020.8.26.0053'),
@@ -207,7 +208,7 @@ for f in "carteira_listar(uuid,boolean)" "carteira_criar(text,uuid)" "carteira_r
   eq "$(val "select has_function_privilege('anon','public.$f','execute')::text || has_function_privilege('authenticated','public.$f','execute')::text")" \
      "falsetrue" "$f: anon sem EXECUTE, authenticated com"
 done
-for f in "_carteira_guard()" "_carteira_acesso(uuid)" "_carteira_limites(uuid)" "_carteira_lock(uuid)"; do
+for f in "_carteira_guard()" "_carteira_acesso(uuid)" "_carteira_limites(uuid)" "_carteira_lock(uuid)" "_carteira_max_lote()" "_carteira_checa_lote(uuid[])"; do
   eq "$(val "select has_function_privilege('authenticated','public.$f','execute') or has_function_privilege('anon','public.$f','execute')")" \
      "f" "helper interno $f fora do alcance de anon/authenticated"
 done
@@ -377,6 +378,25 @@ eq "$(como $U_PM parceiro "select string_agg(right(incidente_id::text,3)||'>'||n
 eq "$(como $U_ADM admin "select string_agg(nome, ',' order by nome) from carteira_marcas($(arr $I21 $I31))")" "Adm" "marcas do admin: só a carteira dele com I21 (as M1/M2 do parceiro não aparecem)"
 eq "$(como $U_PB parceiro "select string_agg(nome, ',') from carteira_marcas($(arr $I11 $I21))")" "Beta Adm,Beta Adm" "marcas de PB: só as carteiras dele"
 eq "$(run service_role "$SR_C" "select count(*) from carteira_marcas($(arr $I21))")" "0" "service_role (sem usuário) não tem marcas"
+
+echo "-- teto de 500 ids por chamada (lote_grande)"
+val "insert into processos (id, processo_codigo) values ('00000000-0000-0000-0000-000000000005','P5');
+     insert into incidentes (processo_id, processo_codigo, numero_incidente)
+     select '00000000-0000-0000-0000-000000000005','P5','L'||g from generate_series(1,501) g" >/dev/null
+L501="(select array_agg(id order by numero_incidente) from incidentes where processo_codigo = 'P5')"
+L500="(select array_agg(id) from (select id from incidentes where processo_codigo = 'P5' order by numero_incidente limit 500) x)"
+G1="$(como $U_PG parceiro "select carteira_criar('G1')")"
+contem "$(erro_como $U_PG parceiro "select * from carteira_adicionar('$G1', $L501, 'incidente')")" "22023|lote_grande|500|" "adicionar com 501 ids → lote_grande"
+eq "$(val "select count(*) from carteira_itens where carteira_id = '$G1'")" "0" "… nada inserido"
+eq "$(como $U_PG parceiro "select inseridos||'/'||ja_existiam from carteira_adicionar('$G1', $L500, 'incidente')")" "500/0" "adicionar com 500 ids passa"
+contem "$(erro_como $U_PG parceiro "select count(*) from carteira_marcas($L501)")" "22023|lote_grande|500|" "marcas com 501 ids → lote_grande"
+eq "$(como $U_PG parceiro "select count(*) from carteira_marcas($L500)")" "500" "marcas com 500 ids passa"
+# ids dos itens lidos como postgres (authenticated não lê a tabela) e passados como literal
+I500="'$(val "select array_agg(id)::text from carteira_itens where carteira_id = '$G1'")'::uuid[]"
+contem "$(erro_como $U_PG parceiro "select carteira_remover_itens($I500 || gen_random_uuid())")" "22023|lote_grande|500|" "remover com 501 ids → lote_grande"
+eq "$(val "select count(*) from carteira_itens where carteira_id = '$G1'")" "500" "… nada removido"
+eq "$(como $U_PG parceiro "select carteira_remover_itens($I500)")" "500" "remover com 500 ids passa"
+eq "$(erro_como $U_PG parceiro "select * from carteira_adicionar('$G1', null, 'incidente')")/$(erro_como $U_PG parceiro "select carteira_remover_itens('{}')")" "OK/OK" "NULL/vazio seguem sem erro"
 
 echo "-- FKs em cascata (muda a fixture: fica no fim)"
 antes="$(como $U_PM parceiro "select qtd_itens from carteira_listar() where nome = 'M1'")"
