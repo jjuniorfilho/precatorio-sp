@@ -12,6 +12,16 @@ function num(name: string, def: number): number {
   return Number.isFinite(n) ? n : def;
 }
 
+export type JobTipo = "depre" | "comum" | "backfill";
+
+/** Valor inválido derruba na subida: melhor que um worker "comum" digitado errado puxar tudo. */
+function jobTipoFromEnv(v: string | undefined): JobTipo | undefined {
+  const t = v?.trim().toLowerCase();
+  if (!t) return undefined;
+  if (t === "depre" || t === "comum" || t === "backfill") return t;
+  throw new Error(`JOB_TIPO inválido: "${v}" — use "depre", "comum", "backfill" ou deixe vazio.`);
+}
+
 export const config = {
   supabaseUrl: process.env.SUPABASE_URL ?? "",
   serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
@@ -22,10 +32,19 @@ export const config = {
   esajBase: process.env.ESAJ_BASE ?? "https://esaj.tjsp.jus.br/cpopg",
 
   claimBatch: num("CLAIM_BATCH", 25),
+  // Multi-worker (plano-crawler-multi-vps.md): qual tipo de job este worker pega. "depre" = requisitórios
+  // .0500, "comum" = o resto; vazio = qualquer (comportamento antigo). Exige sql/2026-11-05_multi_worker_claim_tipo.sql.
+  jobTipo: jobTipoFromEnv(process.env.JOB_TIPO),
+  // Identifica este worker em crawler_queue.claimed_by. Vazio = não grava (worker sem WORKER_ID).
+  workerId: process.env.WORKER_ID?.trim() || undefined,
   pollEmptyMs: num("POLL_EMPTY_MS", 15_000),
   loopEnabled: (process.env.LOOP_ENABLED ?? "true") !== "false",
 
   concurrency: num("CONCURRENCY", 3),
+  // Auto-reciclagem (ver reciclar.ts): o worker sai entre lotes quando passa de um destes limites e o
+  // supervisor (supervisor.ts / pm2) sobe outro. 0 desliga. O worker vaza ~12 MB/h, então 24h ~ 300 MB.
+  maxRssMb: num("MAX_RSS_MB", 1200),
+  maxUptimeHours: num("MAX_UPTIME_HOURS", 24),
   delayMs: num("DELAY_MS", 400),
   requestTimeoutMs: num("REQUEST_TIMEOUT_MS", 15_000),
   maxHttpRetry: num("MAX_HTTP_RETRY", 3),

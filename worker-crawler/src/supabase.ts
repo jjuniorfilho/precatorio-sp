@@ -2,7 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
 import WebSocketImpl from "ws";
-import { config } from "./config.js";
+import { config, type JobTipo } from "./config.js";
 import { normNome } from "./comunica.js";
 import type { ProcessoPrincipalInfo, ProcessoTree, QueueJob } from "./types.js";
 import { classificarAcordoHomologado, type OrigemInfo } from "./parse.js";
@@ -54,8 +54,14 @@ export async function djenAdvogadosByCnj(cnjsNorm: string[]): Promise<Map<string
 }
 
 // ---- RPCs da fila (FOR-73) --------------------------------------------------
-export async function claimJobs(limit: number): Promise<QueueJob[]> {
-  const { data, error } = await supabase.rpc("claim_crawler_jobs", { p_limit: limit });
+export async function claimJobs(limit: number, tipo?: JobTipo, workerId?: string): Promise<QueueJob[]> {
+  // p_tipo/p_worker_id só vão no payload quando definidos: sem eles a chamada é idêntica à antiga
+  // e continua valendo mesmo se a migration 2026-11-05_multi_worker_claim_tipo.sql ainda não foi aplicada.
+  const { data, error } = await supabase.rpc("claim_crawler_jobs", {
+    p_limit: limit,
+    ...(tipo ? { p_tipo: tipo } : {}),
+    ...(workerId ? { p_worker_id: workerId } : {}),
+  });
   if (error) throw new Error(`claim_crawler_jobs: ${error.message}`);
   return (data ?? []) as QueueJob[];
 }
@@ -68,6 +74,12 @@ export async function claimJobs(limit: number): Promise<QueueJob[]> {
 export async function completeJob(id: string, raia?: number): Promise<void> {
   const { error } = await supabase.rpc("complete_crawler_job", { p_id: id, p_raia: raia ?? null });
   if (error) throw new Error(`complete_crawler_job: ${error.message}`);
+}
+/** Marca o job como 'segredo_justica' (portal exigiu senha do processo). Exige a migration
+ * sql/2026-11-05_segredo_justica_status.sql aplicada ANTES do deploy deste código. */
+export async function skipJobSegredoJustica(id: string, motivo: string): Promise<void> {
+  const { error } = await supabase.rpc("skip_crawler_job", { p_id: id, p_motivo: motivo });
+  if (error) throw new Error(`skip_crawler_job: ${error.message}`);
 }
 /** FOR-198: `categoria` é opcional NO CHAMADOR (chamadores antigos continuam válidos — a RPC
  * tem `p_categoria DEFAULT NULL`). NÃO é opcional quanto à migration: a RPC *precisa* já ter

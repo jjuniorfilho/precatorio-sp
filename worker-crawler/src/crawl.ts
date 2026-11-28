@@ -356,6 +356,14 @@ async function coletarMovimentacoes(
   return out;
 }
 
+/** A ficha do requisitório pede a senha do processo (ou certificado) — sem acesso público. */
+export class SenhaProcessoError extends Error {
+  constructor(seed: string) {
+    super(`requisitório exige senha do processo seed=${seed}`);
+    this.name = "SenhaProcessoError";
+  }
+}
+
 export interface RequisitorioResult {
   tree: ProcessoTree;
   origem: string[]; // CNJs do(s) processo(s) de origem → enfileirar p/ o cpopg
@@ -391,6 +399,8 @@ export async function crawlRequisitorio(seed: string, session?: Session): Promis
   // justiça etc. — o código interno vem no JS mesmo assim). Mesmo prefixo de erro: já é classificado
   // como bloqueio_suspeito (index.ts) e NÃO persiste, preservando o que djen_depre já tem.
   if ((codigo === seed && !capa.cnj && !capa.classe && incidenteLinks($).length === 0) || fichaSemConteudo($)) {
+    // Portal exigindo "Senha do processo" (res. 121 CNJ): não é falha nem bloqueio — o index.ts pula o job.
+    if (/digite a senha do processo/i.test($("body").text())) throw new SenhaProcessoError(seed);
     const corpo = $("body").text().replace(/\s+/g, " ").trim().slice(0, 200);
     throw new Error(`requisitório não retornou página de detalhe para seed=${seed} :: corpo="${corpo}"`);
   }

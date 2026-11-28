@@ -1,9 +1,11 @@
 // FOR-71 — Worker crawler e-SAJ. Loop: claim → crawl → persist → classify → complete/fail.
 import { config, assertConfig, sleep } from "./config.js";
 import { getSession, getRequisitorioSession, isDepre, type Session } from "./esaj.js";
-import { crawlSeed, crawlRequisitorio } from "./crawl.js";
-import { supabase, ensureAuth, claimJobs, completeJob, failJob, classifyProcesso, persistTree, persistRequisitorio, enqueueJob, resetOrfaosCrawlerQueue, parkAsEproc, vincularNumeroDepreReverso } from "./supabase.js";
+import { crawlSeed, crawlRequisitorio, SenhaProcessoError } from "./crawl.js";
+import { supabase, ensureAuth, claimJobs, completeJob, skipJobSegredoJustica, failJob, classifyProcesso, persistTree, persistRequisitorio, enqueueJob, resetOrfaosCrawlerQueue, parkAsEproc, vincularNumeroDepreReverso } from "./supabase.js";
 import { startHttpServer } from "./http-server.js";
+import { motivoReciclar } from "./reciclar.js";
+import { formatarLogJob, formatarLogLote } from "./joblog.js";
 import { classificarErro } from "./erro-categoria.js";
 import type { QueueJob } from "./types.js";
 
@@ -115,18 +117,39 @@ const buscaNuncaSaiuDoSeed = (err: unknown) => /^Error: busca não retornou pág
  * (isDepre fica de fora de propósito, igual já era). */
 const requisitorioNaoRetornouDetalhe = (err: unknown) => /^Error: requisitório não retornou página de detalhe para seed=/.test(String(err));
 
+// Tempos (joblog.ts): fim do último job por raia e do último lote, para medir o intervalo entre execuções.
+const fimPorRaia = new Map<number, number>();
+let fimLoteAnterior: number | undefined;
+const LOG_JOBS = (process.env.LOG_JOBS ?? "true") !== "false";
+
 async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: number }> {
   let ok = 0, erro = 0;
 
   await runPool(jobs, config.concurrency, async (job, lane) => {
+    const inicioMs = Date.now();
+    const registrarTempo = (status: "ok" | "fail" | "skip") => {
+      const fimMs = Date.now();
+      if (LOG_JOBS) console.log(formatarLogJob({ lane: lane + 1, seed: job.processo_codigo, status, inicioMs, fimMs, fimAnteriorMs: fimPorRaia.get(lane) }));
+      fimPorRaia.set(lane, fimMs);
+    };
     try {
+      let puladoPorSenha = false;
       await withJobTimeout((async () => {
         if (isDepre(job.processo_codigo)) {
           // Requisitório (.0500): ficha na Consulta de Requisitórios. NUNCA vira processo
           // principal — persiste na tabela DEPRE (djen_depre) com ficha + andamentos, e
           // enfileira a(s) ORIGEM(ns). O vínculo com o principal acontece depois: quando
           // a origem é crawleada, um dos seus incidentes referencia este .0500 (numero_depre).
-          const { origem, origemInfo, tree } = await crawlRequisitorio(job.processo_codigo); // sessão própria por tentativa (ver buscarFichaRequisitorio)
+          let req: Awaited<ReturnType<typeof crawlRequisitorio>>;
+          try {
+            req = await crawlRequisitorio(job.processo_codigo); // sessão própria por tentativa (ver buscarFichaRequisitorio)
+          } catch (e) {
+            // Portal pede a senha do processo: pula o job (não grava nada, não gasta tentativa).
+            if (!(e instanceof SenhaProcessoError)) throw e;
+            puladoPorSenha = true;
+            return;
+          }
+          const { origem, origemInfo, tree } = req;
           await persistRequisitorio(tree, origemInfo);
           // origem do requisitório → cpopg. p_origem deve respeitar crawler_queue_origem_check
           // (valores aceitos: manual/refresh/backfill/caderno_dje). Usa "manual" como a edge.
@@ -153,7 +176,13 @@ async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: numbe
           }
         }
       })(), config.jobTimeoutMs);
-      await completeJob(job.id, lane + 1); // FOR-200: raia 1-based só pra leitura humana no admin
+      if (puladoPorSenha) {
+        await skipJobSegredoJustica(job.id, "portal exige senha do processo");
+        console.log(`[skip] seed=${job.processo_codigo} exige senha do processo — segredo_justica`);
+      } else {
+        await completeJob(job.id, lane + 1); // FOR-200: raia 1-based só pra leitura humana no admin
+      }
+      registrarTempo(puladoPorSenha ? "skip" : "ok");
       ok++;
     } catch (err) {
       if (pareceSessaoMorta(err)) {
@@ -173,6 +202,7 @@ async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: numbe
       });
       await failJob(job.id, String(err), categoria, lane + 1).catch(() => {}); // FOR-200: raia
       erro++;
+      registrarTempo("fail");
       console.error(`[fail] job=${job.id} seed=${job.processo_codigo} categoria=${categoria}:`, err);
 
       // Diagnóstico 2026-09: última tentativa + busca nunca resolveu o seed → o e-SAJ
@@ -204,7 +234,7 @@ async function tick(): Promise<{ processed: number; circuitoAberto: boolean }> {
     console.log("[paused] crawler_esaj desabilitado em coleta_config");
     return { processed: 0, circuitoAberto: false };
   }
-  const jobs = await claimJobs(config.claimBatch);
+  const jobs = await claimJobs(config.claimBatch, config.jobTipo, config.workerId);
   if (jobs.length === 0) return { processed: 0, circuitoAberto: false };
 
   const startedAt = new Date().toISOString();
@@ -222,7 +252,9 @@ async function tick(): Promise<{ processed: number; circuitoAberto: boolean }> {
       itens_ok: ok, itens_erro: erro, duracao_ms: Date.now() - t0,
     }).eq("id", (run as { id: string }).id);
   }
-  console.log(`[batch] claimed=${jobs.length} ok=${ok} erro=${erro} (${Date.now() - t0}ms)`);
+  const fimLote = Date.now();
+  console.log(formatarLogLote({ claimed: jobs.length, ok, erro, inicioMs: t0, fimMs: fimLote, fimLoteAnteriorMs: fimLoteAnterior }));
+  fimLoteAnterior = fimLote;
 
   const taxaErro = erro / jobs.length;
   const circuitoAberto = jobs.length >= CIRCUITO_LOTE_MINIMO && taxaErro >= CIRCUITO_TAXA_ERRO;
@@ -249,7 +281,7 @@ async function main(): Promise<void> {
     .eq("rotina", "crawler_esaj").eq("status", "running");
   const orfaosResetados = await selfHealOrfaos();
   await logStartup(orfaosResetados);
-  console.log(`worker-crawler iniciando · batch=${config.claimBatch} conc=${config.concurrency} loop=${config.loopEnabled}`);
+  console.log(`worker-crawler iniciando · batch=${config.claimBatch} conc=${config.concurrency} loop=${config.loopEnabled} tipo=${config.jobTipo ?? "todos"} worker=${config.workerId ?? "-"}`);
 
   // FOR-102: endpoint HTTP roda no mesmo processo, em paralelo ao loop de coleta —
   // não bloqueia nem é bloqueado por ele (event loop do Node cuida disso sozinho).
@@ -270,6 +302,16 @@ async function main(): Promise<void> {
       await sleep(CIRCUITO_COOLDOWN_MS);
     } else if (processed === 0) {
       await sleep(config.pollEmptyMs);
+    }
+
+    // Entre lotes (nada em "processando"): recicla o processo se passou do limite de memória/uptime.
+    const motivo = motivoReciclar(
+      { rssBytes: process.memoryUsage().rss, uptimeMs: process.uptime() * 1000 },
+      { maxRssMb: config.maxRssMb, maxUptimeHours: config.maxUptimeHours },
+    );
+    if (motivo) {
+      console.log(`[reciclar] ${motivo} — saindo para o supervisor subir um processo novo`);
+      process.exit(0);
     }
   }
 }
