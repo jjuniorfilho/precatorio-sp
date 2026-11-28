@@ -22,3 +22,8 @@ Não há `.exe`: é Node.js. Basta instalar o Node uma vez e dar dois cliques no
 ## Regras
 - O servidor só precisa de **saída** para a internet (Supabase e e-SAJ). Não abra portas.
 - Reinicia sozinho a cada 24 h ou ao passar de 1,2 GB de memória, e se o processo cair.
+
+## Logs e medicao de tempo
+- Tudo que o worker imprime tambem vai para `logs\worker-AAAA-MM-DD.log` (hora UTC), guardado por 14 dias. Vale quando roda como tarefa, sem janela.
+- Cada job gera uma linha `[job] lane=.. seed=.. status=ok|fail|skip inicio=.. fim=.. dur_ms=.. gap_ms=..` (gap = intervalo desde o job anterior na mesma raia). Cada lote gera `[batch] ... inicio=.. fim=.. gap_lote_ms=..`.
+- Para enviar para analise: `logs\worker-AAAA-MM-DD.log` do dia.

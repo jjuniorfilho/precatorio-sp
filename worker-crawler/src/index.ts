@@ -5,6 +5,7 @@ import { crawlSeed, crawlRequisitorio, SenhaProcessoError } from "./crawl.js";
 import { supabase, ensureAuth, claimJobs, completeJob, skipJobSegredoJustica, failJob, classifyProcesso, persistTree, persistRequisitorio, enqueueJob, resetOrfaosCrawlerQueue, parkAsEproc, vincularNumeroDepreReverso } from "./supabase.js";
 import { startHttpServer } from "./http-server.js";
 import { motivoReciclar } from "./reciclar.js";
+import { formatarLogJob, formatarLogLote } from "./joblog.js";
 import { classificarErro } from "./erro-categoria.js";
 import type { QueueJob } from "./types.js";
 
@@ -116,10 +117,21 @@ const buscaNuncaSaiuDoSeed = (err: unknown) => /^Error: busca não retornou pág
  * (isDepre fica de fora de propósito, igual já era). */
 const requisitorioNaoRetornouDetalhe = (err: unknown) => /^Error: requisitório não retornou página de detalhe para seed=/.test(String(err));
 
+// Tempos (joblog.ts): fim do último job por raia e do último lote, para medir o intervalo entre execuções.
+const fimPorRaia = new Map<number, number>();
+let fimLoteAnterior: number | undefined;
+const LOG_JOBS = (process.env.LOG_JOBS ?? "true") !== "false";
+
 async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: number }> {
   let ok = 0, erro = 0;
 
   await runPool(jobs, config.concurrency, async (job, lane) => {
+    const inicioMs = Date.now();
+    const registrarTempo = (status: "ok" | "fail" | "skip") => {
+      const fimMs = Date.now();
+      if (LOG_JOBS) console.log(formatarLogJob({ lane: lane + 1, seed: job.processo_codigo, status, inicioMs, fimMs, fimAnteriorMs: fimPorRaia.get(lane) }));
+      fimPorRaia.set(lane, fimMs);
+    };
     try {
       let puladoPorSenha = false;
       await withJobTimeout((async () => {
@@ -170,6 +182,7 @@ async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: numbe
       } else {
         await completeJob(job.id, lane + 1); // FOR-200: raia 1-based só pra leitura humana no admin
       }
+      registrarTempo(puladoPorSenha ? "skip" : "ok");
       ok++;
     } catch (err) {
       if (pareceSessaoMorta(err)) {
@@ -189,6 +202,7 @@ async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: numbe
       });
       await failJob(job.id, String(err), categoria, lane + 1).catch(() => {}); // FOR-200: raia
       erro++;
+      registrarTempo("fail");
       console.error(`[fail] job=${job.id} seed=${job.processo_codigo} categoria=${categoria}:`, err);
 
       // Diagnóstico 2026-09: última tentativa + busca nunca resolveu o seed → o e-SAJ
@@ -238,7 +252,9 @@ async function tick(): Promise<{ processed: number; circuitoAberto: boolean }> {
       itens_ok: ok, itens_erro: erro, duracao_ms: Date.now() - t0,
     }).eq("id", (run as { id: string }).id);
   }
-  console.log(`[batch] claimed=${jobs.length} ok=${ok} erro=${erro} (${Date.now() - t0}ms)`);
+  const fimLote = Date.now();
+  console.log(formatarLogLote({ claimed: jobs.length, ok, erro, inicioMs: t0, fimMs: fimLote, fimLoteAnteriorMs: fimLoteAnterior }));
+  fimLoteAnterior = fimLote;
 
   const taxaErro = erro / jobs.length;
   const circuitoAberto = jobs.length >= CIRCUITO_LOTE_MINIMO && taxaErro >= CIRCUITO_TAXA_ERRO;

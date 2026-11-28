@@ -30,3 +30,15 @@ test("supervisor: crash rápido dobra o backoff até 60s", () => {
 test("supervisor: crash depois de rodar bem zera o backoff", () => {
   assert.deepEqual(proximaEspera({ codigo: 1, duracaoMs: 10 * 60_000 }, 32_000), { esperaMs: 2000, proximoBackoffMs: 2000 });
 });
+
+import { formatarLogJob, formatarLogLote } from "./joblog.js";
+test("joblog: linha do job com duração e gap", () => {
+  const l = formatarLogJob({ lane: 2, seed: "0000001-00.2020.8.26.0100", status: "ok", inicioMs: Date.parse("2026-11-28T15:00:10.000Z"), fimMs: Date.parse("2026-11-28T15:00:12.500Z"), fimAnteriorMs: Date.parse("2026-11-28T15:00:09.700Z") });
+  assert.match(l, /^2026-11-28T15:00:12.500Z \[job\] lane=2 seed=0000001-00.2020.8.26.0100 status=ok /);
+  assert.match(l, /dur_ms=2500 gap_ms=300$/);
+});
+test("joblog: primeiro job da raia não tem gap e lote traz início/fim", () => {
+  assert.match(formatarLogJob({ lane: 1, seed: "x", status: "fail", inicioMs: 1000, fimMs: 2000 }), /gap_ms=-$/);
+  const b = formatarLogLote({ claimed: 25, ok: 24, erro: 1, inicioMs: Date.parse("2026-11-28T15:00:00.000Z"), fimMs: Date.parse("2026-11-28T15:03:00.000Z"), fimLoteAnteriorMs: Date.parse("2026-11-28T14:59:58.000Z") });
+  assert.match(b, /\[batch\] claimed=25 ok=24 erro=1 \(180000ms\) inicio=2026-11-28T15:00:00.000Z fim=2026-11-28T15:03:00.000Z gap_lote_ms=2000$/);
+});
