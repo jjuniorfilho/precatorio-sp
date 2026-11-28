@@ -37,7 +37,9 @@
 --      (≤1 h ou restart; conferir que estão processando), passo 1_revoke_e_guards, teste da FOR-221.
 --      ⚠ Se ESTE arquivo for aplicado antes de o token do worker ter o claim 'crawler', o worker passa a ler 0
 --        linhas e a falhar nas escritas diretas (coleta_runs, djen_*, partes…).
---   2) ESTE arquivo (SQL Editor).
+--   2) ESTE arquivo (SQL Editor). Pega ACCESS EXCLUSIVE nas 13 tabelas por instantes; lock_timeout 3s. Para não
+--      cair por lock: pausar o worker (pm2 na VPS + launchd do Mac) e o cron de backfill (jobid 17) e conferir
+--      pg_stat_activity sem query longa nessas tabelas. Se der "lock timeout", só rodar de novo.
 --   3) sql/2026-11-28_for225_teste_pos_aplicacao.sql (relatório; termina em RAISE EXCEPTION de propósito).
 --   4) Conferir o worker: node worker-crawler/scripts/status-quadro.mjs e coleta_runs recentes.
 --
@@ -93,7 +95,11 @@
 
 begin;
 set local role postgres;   -- dono das tabelas/policies, mesmo se o editor rodar como superusuário
-set local lock_timeout = '15s';      -- DROP/CREATE POLICY pega ACCESS EXCLUSIVE; fila longa → aborta tudo
+-- DROP/CREATE POLICY pegam ACCESS EXCLUSIVE, que só é solto no commit. Enquanto um pedido espera na fila, todo
+-- leitor novo da tabela (inclusive RPCs do site) espera atrás dele. Por isso: lock_timeout CURTO e as 13 tabelas
+-- travadas num único LOCK TABLE logo abaixo (ou pega tudo, ou falha rápido sem segurar meio conjunto).
+-- Falhou por lock? Rode de novo (idempotente) — de preferência com worker/cron de backfill parados (ver runbook no PR).
+set local lock_timeout = '3s';
 set local statement_timeout = '60s';
 
 -- ---------------------------------------------------------------------------------------------------
@@ -108,6 +114,31 @@ begin
     raise exception 'FOR-225: authenticated não tem EXECUTE em public.is_admin_or_crawler() — a policy negaria tudo (inclusive admin/crawler). Confira a FOR-221. Nada foi alterado.';
   end if;
 end $$;
+
+lock table public.andamentos, public.classificacao_regras, public.coleta_config, public.coleta_runs,
+           public.cumprimentos, public.djen_advogados, public.djen_depre, public.djen_dias, public.djen_link_diag,
+           public.eproc_pendentes, public.incidentes, public.partes, public.processos
+  in access exclusive mode;
+
+-- ---------------------------------------------------------------------------------------------------
+-- 0b. Backup das policies ATUAIS dessas tabelas (schema não exposto pelo PostgREST; só a 1ª execução grava,
+--     então guarda sempre o estado de ANTES da FOR-225). Confira o ROLLBACK do cabeçalho contra ele:
+--       select * from for225_backup.policies order by tablename, policyname;
+-- ---------------------------------------------------------------------------------------------------
+create schema if not exists for225_backup;
+revoke all on schema for225_backup from public, anon, authenticated;
+create table if not exists for225_backup.policies (
+  tablename text, policyname text, permissive text, roles text, cmd text, qual text, with_check text,
+  backup_em timestamptz not null default now()
+);
+revoke all on for225_backup.policies from public, anon, authenticated;
+insert into for225_backup.policies (tablename, policyname, permissive, roles, cmd, qual, with_check)
+select tablename, policyname, permissive, roles::text, cmd, qual, with_check
+  from pg_policies
+ where schemaname = 'public'
+   and tablename in ('andamentos','classificacao_regras','coleta_config','coleta_runs','cumprimentos','djen_advogados',
+                     'djen_depre','djen_dias','djen_link_diag','eproc_pendentes','incidentes','partes','processos')
+   and not exists (select 1 from for225_backup.policies);
 
 -- ---------------------------------------------------------------------------------------------------
 -- 1. Troca das policies (drop da antiga + drop/create da nova → idempotente)
@@ -205,6 +236,7 @@ begin
     end if;
   end loop;
 
+  -- De propósito o escopo aqui é TODO o schema public (não só as 13): nenhuma policy aberta para login deve sobrar.
   select string_agg(tablename || '.' || policyname, ', ')
     into v_abertas
     from pg_policies

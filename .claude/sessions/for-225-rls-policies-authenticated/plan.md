@@ -21,7 +21,7 @@ Sequência: FASE 1 → 2 → 3 → 4 (cada fase depende da anterior; nada em par
 
 ### `sql/sandbox/for225_validate_local.sh` (porta 54363) [Completada ✅]
 
-Saída (2026-11-28, postgres@15, 106 checagens ✔, exit 0) — resumida (a matriz 13 tabelas × 6 papéis foi colapsada):
+Saída (2026-11-28, postgres@15, 109 checagens ✔, exit 0) — resumida (a matriz 13 tabelas × 6 papéis foi colapsada):
 
 ```
 ✔ antes: 13 policies abertas (como prod) (13)
@@ -46,6 +46,9 @@ Saída (2026-11-28, postgres@15, 106 checagens ✔, exit 0) — resumida (a matr
 ✔ teste pós-aplicação não apagou linha real (2)
 ✔ reaplicar: mesmo catálogo (idempotente) (t)
 ✔ rollback: policies idênticas às de antes (t)
+✔ backup: 13 policies de antes (reaplicar não duplicou) (13)
+✔ rollback do cabeçalho = backup gravado pelo apply (0)
+✔ backup inacessível para anon/authenticated (f)
 ✔ rollback: comportamento antigo de volta (S=2 I=ok U=2 D=2)
 ✔ teste pós-aplicação acusa as policies antigas (28 falha(s))
 ✔ rollback reexecutado: idempotente (t)
@@ -63,12 +66,22 @@ Saída (2026-11-28, postgres@15, 106 checagens ✔, exit 0) — resumida (a matr
   quem não pode: INSERT 42501, UPDATE/DELETE numa linha real → 0 linhas (invisível, nada travado).
 - Termina em RAISE EXCEPTION com relatório; `statement_timeout 30s`, `lock_timeout 2s`.
 
-## FASE 4 — Docs e fechamento [Em Progresso ⏰]
+## FASE 4 — Docs e fechamento [Completada ✅]
 
 ### `critical-rules.md` +1 linha na seção 1 [Completada ✅]
 Linha inserida após "SEMPRE usar RLS"; `git merge-tree` com `origin/fleet/for-221-rpcs-anon-seguranca` (PR #60): sem conflito.
 
-### fleet-gate + code-reviewer [Não Iniciada ⏳]
+### fleet-gate + code-reviewer [Completada ✅]
+- fleet-gate: nenhum gate configurado (repo SQL/worker) — ok.
+- code-reviewer: sem bloqueante. Aplicado:
+  1. locks: `lock_timeout` 15s → 3s + `LOCK TABLE` único das 13 tabelas (pega tudo ou falha rápido, sem segurar
+     meio conjunto nem fila longa travando leitores); runbook: pausar worker/cron e conferir pg_stat_activity.
+  2. backup `for225_backup.policies` (1ª execução) das policies atuais → rollback conferível contra prod.
+  3. teste pós-aplicação: 42501 por falta de GRANT conta como "não vê"/"negado"; UPDATE/DELETE envoltos.
+  4. linha real do teste: `status <> 'running'`.
+  5. tabelas vazias reportadas como "não testado".
+  6. comentário: auto-checagem final varre TODO o public de propósito.
+  Não aplicado: sandbox sem triggers reais/concorrência (coberto pelo teste pós-aplicação em prod).
 
 ### Comentários
 - Usei `(select fn())` e não a chamada nua: `is_admin_or_crawler` é sql security definer (nunca inlinada); sem o

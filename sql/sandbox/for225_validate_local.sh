@@ -229,6 +229,14 @@ sed -n '/^-- ROLLBACK-BEGIN$/,/^-- ROLLBACK-END$/p' "$SQL" | sed '1d;$d' | sed '
 [[ "$(grep -c '^create policy' "$TMP/rollback.sql")" == 13 ]] || falha "rollback extraído não tem 13 create policy"
 psql_ -d sandbox -f "$TMP/rollback.sql" >/dev/null
 eq "$(val "select sb.snap() = \$s\$$ANTES\$s\$")" "t" "rollback: policies idênticas às de antes"
+# o backup gravado pelo apply (1ª execução) = estado de antes; e o rollback do cabeçalho bate com ele
+eq "$(val "select count(*) from for225_backup.policies")" "13" "backup: 13 policies de antes (reaplicar não duplicou)"
+eq "$(val "with atual as (select tablename::text, policyname::text, permissive, roles::text, cmd, qual, with_check
+                          from pg_policies where schemaname='public' and tablename in (select tablename from for225_backup.policies)),
+                 bkp as (select tablename, policyname, permissive, roles, cmd, qual, with_check from for225_backup.policies)
+            select (select count(*) from (select * from atual except select * from bkp) a)
+                 + (select count(*) from (select * from bkp except select * from atual) b)")" "0" "rollback do cabeçalho = backup gravado pelo apply"
+eq "$(val "select has_table_privilege('authenticated', 'for225_backup.policies', 'SELECT') or has_table_privilege('anon', 'for225_backup.policies', 'SELECT')")" "f" "backup inacessível para anon/authenticated"
 eq "$(val "select sb.matriz('authenticated', '$PARCEIRO', 'processos')")" "S=2 I=ok U=2 D=2" "rollback: comportamento antigo de volta"
 # o teste pós-aplicação não é vácuo: com as policies antigas ele acusa falhas (parceiro/sem papel leem e escrevem)
 psql_ -d sandbox -f "$TESTE" >"$TMP/teste_antigo.log" 2>&1 || true

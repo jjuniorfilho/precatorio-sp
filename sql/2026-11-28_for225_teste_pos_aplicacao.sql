@@ -60,8 +60,12 @@ begin
   foreach v_t in array v_tabelas loop
     execute format('select count(*) from (select 1 from public.%I limit 1) s', v_t) into v_vis;
     v_base := v_base || jsonb_build_object(v_t, v_vis);
+    if v_vis = 0 then
+      v_rep := v_rep || format(E'\n·  %s está VAZIA: a leitura dela não prova nada (não testado)', v_t);
+    end if;
   end loop;
-  select id into v_run from public.coleta_runs limit 1;
+  -- linha real para o UPDATE/DELETE de quem não pode: evita run 'running' (o worker pode estar atualizando)
+  select id into v_run from public.coleta_runs where status <> 'running' limit 1;
 
   -- ---- matriz ----------------------------------------------------------------------------------------
   for c in
@@ -88,7 +92,9 @@ begin
       exception when others then
         if sqlerrm <> '__for225_volta__' then
           get stacked diagnostics v_state = returned_sqlstate;
-          v_msg := 'erro ' || v_state || ': ' || sqlerrm;
+          -- sem GRANT (permission denied) também é "não vê nada" para quem não pode
+          v_msg := case when not c.pode and v_state = '42501' then '0'
+                        else 'erro ' || v_state || ': ' || sqlerrm end;
         end if;
       end;
       if v_msg = v_esp::text then
@@ -116,10 +122,14 @@ begin
         v_ins := case when v_state = '42501' then 'negado' else 'erro ' || v_state || ': ' || sqlerrm end;
         -- sem INSERT: tenta alterar/apagar uma linha REAL (invisível → 0 linhas)
         if v_run is not null then
-          update public.coleta_runs set status = status where id = v_run;
-          get diagnostics v_upd = row_count;
-          delete from public.coleta_runs where id = v_run;
-          get diagnostics v_del = row_count;
+          begin
+            update public.coleta_runs set status = status where id = v_run;
+            get diagnostics v_upd = row_count;
+            delete from public.coleta_runs where id = v_run;
+            get diagnostics v_del = row_count;
+          exception when insufficient_privilege then   -- sem GRANT: também é "negado"
+            v_upd := 0; v_del := 0;
+          end;
         end if;
       end;
       raise exception using errcode = 'P0001', message = '__for225_volta__';   -- desfaz tudo do cenário
