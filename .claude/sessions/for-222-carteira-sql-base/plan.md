@@ -54,14 +54,15 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
 - Revisão (code-reviewer): sem achado grave. Corrigidos: (1) índices não parciais (acima); (2) deadlock `excluir × mover` — o mover trava as carteiras (`for update`, ordem por id) antes do item, e carteira sumida vira `conflito` 40001; (3) corrida checar→apagar no `remover_itens` — a autorização foi junto para o DELETE. **Não aplicado:** teto de tamanho do array em `adicionar`/`marcas` (decisão de produto; com limite vazio = sem limite, um parceiro pode inserir muitos itens num lote só).
 - Não testado em concorrência: `criar` × `max_carteiras` (mesmo padrão de lock do adicionar) e `excluir × mover` (o fix foi feito por análise).
 
-## FASE 3 — Revisão e PR [Em Progresso ⏰]
+## FASE 3 — Revisão e PR [Completada ✅]
 
 ### Gate e revisão [Completada ✅]
 - `fleet-gate.sh`; code-reviewer (1 subagente por vez).
 
-### Pre-PR e PR [Não Iniciada ⏳]
+### Pre-PR e PR [Completada ✅]
 - `/engineer:pre-pr` (branch-* um de cada vez) → `/engineer:pr` base `main`, conta `jjuniorfilho`. Não mover status no Linear.
 
 ### Comentários:
 - Pre-PR: `branch-master-docs-checker` — alinhado; único desalinhamento é a spec mãe da FOR-220 (§2 e §12) ainda dizer "índices parciais". Não editada aqui (fica no checkout principal; cabe ao lead).
 - Pre-PR: `test-planner-branch` — 6 lacunas, todas cobertas: (1) **bug real**: o SQL 2 aplicava sem o SQL 1 (plpgsql só valida na 1ª chamada) → guard de pré-requisito no SQL 2 + teste; (2) papel forjado em `user_metadata` não vale; (3) FKs em cascata (incidente, processo, usuário); (4) limite com `p_tipo='processo'`; (5) mover item de processo já no destino (dedup NULL-safe); (6) mover entre donos com exatamente 1 vaga (off-by-one).
+- PR aberto: https://github.com/jjuniorfilho/precatorio-sp/pull/61 (base `main`). Status do Linear não movido (instrução do lead).
