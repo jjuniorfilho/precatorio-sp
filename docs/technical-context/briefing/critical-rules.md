@@ -10,6 +10,7 @@
 - **NUNCA** expor CPF completo — sempre mascarar (`123.***.***-00`) *(única exceção aprovada: o painel do operador admin autenticado no lead avulso — ver "Exceções aprovadas" abaixo)*
 - **NUNCA** expor dados de um lead para outro usuário
 - **SEMPRE** usar RLS (Row Level Security) no Supabase para proteger tabelas de leads
+- Policy de tabela **nunca** `USING (true)` para `authenticated` (qualquer login, inclusive parceiro); usar `public.is_admin()`/`public.is_admin_or_crawler()` como `(select public.is_admin_or_crawler())` (FOR-225)
 - Tabela `precatorios` é pública (dados DEPRE são públicos)
 - Tabelas `leads`, `tokens`, `funnel_events` são privadas: leitura e alteração só admin. Exceção estreita: o `anon` pode apenas **inserir** em `leads` (cadastro do site, com `lgpd_consent = true`; a policy `anon_insert_leads` bloqueia `origem = 'avulso'`, `criado_por` e `documento`) e em `funnel_events` (tracking)
 

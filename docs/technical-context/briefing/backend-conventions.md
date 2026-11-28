@@ -127,10 +127,20 @@ CREATE TABLE lead_status_history (
 ## RLS Policies
 
 ```sql
--- precatorios: leitura pública, escrita apenas service role
-ALTER TABLE precatorios ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "public_read_precatorios"
-  ON precatorios FOR SELECT TO anon, authenticated USING (true);
+-- precatorios: hoje (2026-11-28) é admin-only no banco ("admin_all_precatorios", role = 'admin'); o site público
+-- lê os dados DEPRE pela edge function buscar-precatorio (service_role), nunca direto como anon.
+
+-- Tabelas de dados do crawler (FOR-225): processos, incidentes, partes, andamentos, cumprimentos, djen_depre,
+-- djen_advogados, djen_dias, djen_link_diag, eproc_pendentes, coleta_config, coleta_runs, classificacao_regras.
+-- Só admin e worker (app_metadata.role = 'crawler') leem/escrevem direto; qualquer outro login (parceiro, sem papel)
+-- vê 0 linhas e não escreve — parceiro lê só por RPC security definer (grid/carteira). Helper da FOR-221.
+-- O "(select ...)" vira InitPlan (1x por statement), essencial em incidentes/andamentos.
+-- ⚠ O worker só passa se o JWT dele tiver o claim 'crawler' (renovar token após mudar app_metadata).
+-- Backup das policies anteriores: for225_backup.policies. SQL: sql/2026-11-28_for225_rls_admin_ou_crawler.sql.
+CREATE POLICY "processos_admin_ou_crawler" ON processos AS PERMISSIVE FOR ALL TO authenticated
+  USING ((select public.is_admin_or_crawler())) WITH CHECK ((select public.is_admin_or_crawler()));
+-- (idem "<tabela>_admin_ou_crawler" nas outras 12)
+-- NUNCA "FOR ALL TO authenticated USING (true)": qualquer login vira dono da tabela.
 
 -- leads (real): INSERT anônimo só com consentimento; todo o resto só admin (app_metadata.role = 'admin')
 ALTER TABLE leads ENABLE ROW LEVEL SECURITY;
