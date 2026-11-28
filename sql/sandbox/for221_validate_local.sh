@@ -49,6 +49,11 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 -- igual a prod (pg_default_acl do role postgres no schema public)
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+-- igual a prod: o Supabase também tem default do role postgres no schema storage concedendo anon.
+-- A FOR-221 NÃO mexe nele (fora do escopo); a auto-checagem não pode tropeçar nele (bug achado
+-- ao aplicar em prod em 2026-11-28: "default privileges ainda concedem EXECUTE a PUBLIC/anon").
+CREATE SCHEMA storage;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA storage GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 
 CREATE SCHEMA auth;
 GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;

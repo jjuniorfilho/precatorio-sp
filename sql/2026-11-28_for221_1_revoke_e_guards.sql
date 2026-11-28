@@ -454,8 +454,12 @@ begin
                   in p.prosrc) = 0;
   if v_txt is not null then raise exception 'FOR-221 check: guard ausente/errado em: %', v_txt; end if;
 
+  -- Só o default GLOBAL (namespace 0) e o do schema public: o Supabase tem outras entradas do role
+  -- postgres (ex.: schema storage, concedendo anon) que esta migration não toca e não deve tocar.
+  -- Sem esse filtro a checagem abortava em prod (2026-11-28) por causa do storage.
   if exists (select 1 from pg_default_acl d, aclexplode(d.defaclacl) a
               where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'f'
+                and d.defaclnamespace in (0, 'public'::regnamespace)
                 and (a.grantee = 0 or a.grantee = 'anon'::regrole)) then
     raise exception 'FOR-221 check: default privileges ainda concedem EXECUTE a PUBLIC/anon';
   end if;
