@@ -95,11 +95,8 @@ pós-aplicação, rollback = catálogo idêntico, reaplicar idempotente.
 FOR-221 aplicada (helpers + `role = crawler` no login do worker + workers renovaram token). **Se aplicar a FOR-225
 antes do worker renovar o token, o worker perde acesso direto às tabelas** (lê 0 linhas, escrita falha).
 
-## Limitações / fora do escopo (achados reportados ao lead, NÃO corrigidos aqui)
+## Limitações / fora do escopo
 
-- MVs sem RLS com SELECT para anon/authenticated: `mv_processos_agrupado` (198k), `mv_advogado_carteira` (84k),
-  `mv_resumo_descobertas` (usada pelo /admin direto). MV não tem RLS → só GRANT protege. Parceiro e anon as leem.
-- `precatorios_bkp_fonte_null_20261108`: tabela de backup com **RLS desligado** e SELECT para **anon**, colunas
-  `cpf_titular`, `cnpj_titular`, `autor` (~8,8k linhas) → **CPF completo exposto pela anon key**. Grave; issue nova.
-- `backfill_numero_depre_estado`, `backfill_valor_depre_estado`: RLS desligado, grants anon (só estado de cron; baixo risco).
+- Achados adicionais de segurança fora do escopo desta issue (objetos sem RLS) foram reportados ao responsável por
+  canal privado, para issues próprias. Não são descritos aqui porque o repositório é público.
 - `precatorios_publico` (view invoker) com SELECT para authenticated: lê `precatorios` (admin-only) → parceiro vê 0. OK.

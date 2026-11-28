@@ -54,9 +54,7 @@ flowchart LR
    chamando `is_admin_or_crawler`, e nenhuma policy de `public` tem `qual = 'true'` para authenticated. Falhou → RAISE → rollback.
 7. **Rollback no cabeçalho** do próprio SQL, entre marcadores `-- ROLLBACK-BEGIN` / `-- ROLLBACK-END`; o sandbox
    extrai e executa esse bloco → prova que o rollback do cabeçalho devolve o catálogo idêntico.
-8. **Fora do escopo** (reportar, não corrigir): MVs com grant anon, `precatorios_bkp_fonte_null_20261108` (CPF, RLS
-   desligado, grant anon), tabelas de estado de backfill sem RLS. Mudar isso é decisão nova (revoke em MV pode quebrar
-   `/admin` que lê `mv_resumo_descobertas` direto) → nova issue.
+8. **Fora do escopo**: achados adicionais de segurança (objetos sem RLS) reportados por canal privado → issues próprias.
 
 ## Convenções mantidas
 
@@ -108,4 +106,4 @@ flowchart LR
 - context.md "Estratégia" previa rollback em arquivo separado implícito; alinhado à decisão 7 (rollback no cabeçalho, executado pelo sandbox).
 
 ### Notas
-- Achados fora do escopo (MVs/backup com CPF expostos ao anon) vão no relatório ao lead e no PR, não no SQL.
+- Achados fora do escopo vão por canal privado ao responsável (repo público), não no SQL nem no PR.

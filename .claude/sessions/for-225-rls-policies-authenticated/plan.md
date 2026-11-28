@@ -87,9 +87,7 @@ Linha inserida após "SEMPRE usar RLS"; `git merge-tree` com `origin/fleet/for-2
 - Usei `(select fn())` e não a chamada nua: `is_admin_or_crawler` é sql security definer (nunca inlinada); sem o
   sub-select seria avaliada por linha em incidentes/andamentos. Confirmado InitPlan no EXPLAIN do sandbox.
 - UPDATE/DELETE de parceiro não dão erro, dão 0 linhas (é assim que USING falso responde no Postgres). INSERT dá 42501.
-- Achados FORA do escopo (não corrigidos; ver context.md): `precatorios_bkp_fonte_null_20261108` com CPF/CNPJ,
-  RLS desligado e SELECT para anon; MVs `mv_processos_agrupado`/`mv_advogado_carteira`/`mv_resumo_descobertas`
-  com SELECT para anon/authenticated (MV não tem RLS).
+- Achados fora do escopo: reportados por canal privado (repo público).
 
 ## FASE 5 — Pre-PR [Completada ✅]
 
