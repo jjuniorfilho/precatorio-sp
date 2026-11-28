@@ -82,6 +82,12 @@ export function startHttpServer(): void {
     });
   });
 
+  // Porta ocupada (ex.: outra cópia do worker na mesma máquina) NÃO pode derrubar a coleta: o endpoint
+  // /valor-pago é secundário. Sem este handler o EADDRINUSE vira "Unhandled 'error' event" e o processo cai
+  // (visto em 28/11/2026 no servidor Windows, em loop de reinícios do supervisor).
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    console.error(`[http-server] não subiu em 127.0.0.1:${config.httpPort} (${err.code ?? err.message}) — worker segue sem o endpoint /valor-pago`);
+  });
   server.listen(config.httpPort, "127.0.0.1", () => {
     console.log(`[http-server] ouvindo em 127.0.0.1:${config.httpPort} (POST /valor-pago)`);
   });
