@@ -1,8 +1,8 @@
 // FOR-71 — Worker crawler e-SAJ. Loop: claim → crawl → persist → classify → complete/fail.
 import { config, assertConfig, sleep } from "./config.js";
 import { getSession, getRequisitorioSession, isDepre, type Session } from "./esaj.js";
-import { crawlSeed, crawlRequisitorio } from "./crawl.js";
-import { supabase, ensureAuth, claimJobs, completeJob, failJob, classifyProcesso, persistTree, persistRequisitorio, enqueueJob, resetOrfaosCrawlerQueue, parkAsEproc, vincularNumeroDepreReverso } from "./supabase.js";
+import { crawlSeed, crawlRequisitorio, SenhaProcessoError } from "./crawl.js";
+import { supabase, ensureAuth, claimJobs, completeJob, skipJobSegredoJustica, failJob, classifyProcesso, persistTree, persistRequisitorio, enqueueJob, resetOrfaosCrawlerQueue, parkAsEproc, vincularNumeroDepreReverso } from "./supabase.js";
 import { startHttpServer } from "./http-server.js";
 import { classificarErro } from "./erro-categoria.js";
 import type { QueueJob } from "./types.js";
@@ -120,13 +120,23 @@ async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: numbe
 
   await runPool(jobs, config.concurrency, async (job, lane) => {
     try {
+      let puladoPorSenha = false;
       await withJobTimeout((async () => {
         if (isDepre(job.processo_codigo)) {
           // Requisitório (.0500): ficha na Consulta de Requisitórios. NUNCA vira processo
           // principal — persiste na tabela DEPRE (djen_depre) com ficha + andamentos, e
           // enfileira a(s) ORIGEM(ns). O vínculo com o principal acontece depois: quando
           // a origem é crawleada, um dos seus incidentes referencia este .0500 (numero_depre).
-          const { origem, origemInfo, tree } = await crawlRequisitorio(job.processo_codigo); // sessão própria por tentativa (ver buscarFichaRequisitorio)
+          let req: Awaited<ReturnType<typeof crawlRequisitorio>>;
+          try {
+            req = await crawlRequisitorio(job.processo_codigo); // sessão própria por tentativa (ver buscarFichaRequisitorio)
+          } catch (e) {
+            // Portal pede a senha do processo: pula o job (não grava nada, não gasta tentativa).
+            if (!(e instanceof SenhaProcessoError)) throw e;
+            puladoPorSenha = true;
+            return;
+          }
+          const { origem, origemInfo, tree } = req;
           await persistRequisitorio(tree, origemInfo);
           // origem do requisitório → cpopg. p_origem deve respeitar crawler_queue_origem_check
           // (valores aceitos: manual/refresh/backfill/caderno_dje). Usa "manual" como a edge.
@@ -153,7 +163,12 @@ async function processBatch(jobs: QueueJob[]): Promise<{ ok: number; erro: numbe
           }
         }
       })(), config.jobTimeoutMs);
-      await completeJob(job.id, lane + 1); // FOR-200: raia 1-based só pra leitura humana no admin
+      if (puladoPorSenha) {
+        await skipJobSegredoJustica(job.id, "portal exige senha do processo");
+        console.log(`[skip] seed=${job.processo_codigo} exige senha do processo — segredo_justica`);
+      } else {
+        await completeJob(job.id, lane + 1); // FOR-200: raia 1-based só pra leitura humana no admin
+      }
       ok++;
     } catch (err) {
       if (pareceSessaoMorta(err)) {
@@ -204,7 +219,7 @@ async function tick(): Promise<{ processed: number; circuitoAberto: boolean }> {
     console.log("[paused] crawler_esaj desabilitado em coleta_config");
     return { processed: 0, circuitoAberto: false };
   }
-  const jobs = await claimJobs(config.claimBatch);
+  const jobs = await claimJobs(config.claimBatch, config.jobTipo, config.workerId);
   if (jobs.length === 0) return { processed: 0, circuitoAberto: false };
 
   const startedAt = new Date().toISOString();
@@ -249,7 +264,7 @@ async function main(): Promise<void> {
     .eq("rotina", "crawler_esaj").eq("status", "running");
   const orfaosResetados = await selfHealOrfaos();
   await logStartup(orfaosResetados);
-  console.log(`worker-crawler iniciando · batch=${config.claimBatch} conc=${config.concurrency} loop=${config.loopEnabled}`);
+  console.log(`worker-crawler iniciando · batch=${config.claimBatch} conc=${config.concurrency} loop=${config.loopEnabled} tipo=${config.jobTipo ?? "todos"} worker=${config.workerId ?? "-"}`);
 
   // FOR-102: endpoint HTTP roda no mesmo processo, em paralelo ao loop de coleta —
   // não bloqueia nem é bloqueado por ele (event loop do Node cuida disso sozinho).
