@@ -1,6 +1,12 @@
 // Acesso HTTP ao e-SAJ cpopg (deslogado). GET + retry/backoff/timeout.
 // Padrão de sessão/CSRF espelha a edge function `search-by-document`.
-import { request } from "undici";
+import { request, Agent } from "undici";
+
+// Despachante PRÓPRIO (undici do package.json, v6). Sem isso, `request` usa o despachante global, que no
+// Node >= 24 é o undici v7 EMBUTIDO no Node, e ele rejeita `maxRedirections`
+// ("InvalidArgumentError: maxRedirections is not supported, use the redirect interceptor"). Reproduzido
+// em 28/11/2026 no servidor Windows (Node 24.15); VPS (Node 18) e Node 22 não sofriam disso.
+const dispatcher = new Agent();
 import { config, sleep } from "./config.js";
 
 const UA =
@@ -35,6 +41,7 @@ export async function fetchHtml(url: string, session?: Session, referer?: string
         headers: baseHeaders(session, referer, extraHeaders),
         signal: AbortSignal.timeout(config.requestTimeoutMs),
         maxRedirections: 5,
+        dispatcher,
       });
       if (res.statusCode === 429 || res.statusCode >= 500) {
         throw new Error(`HTTP ${res.statusCode}`);
@@ -225,6 +232,7 @@ async function requestOabPage(url: string, session: Session): Promise<OabPage> {
         headers: { ...baseHeaders(session, null), Accept: "*/*" },
         signal: AbortSignal.timeout(config.requestTimeoutMs),
         maxRedirections: 0,
+        dispatcher,
       });
       if (res.statusCode === 429 || res.statusCode >= 500) throw new Error(`HTTP ${res.statusCode}`);
       const html = await res.body.text();
