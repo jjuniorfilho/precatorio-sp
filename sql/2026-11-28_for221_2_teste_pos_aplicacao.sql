@@ -12,6 +12,11 @@
 --   skip_crawler_job(uuid zero)              → UPDATE por PK que não casa nada
 --   claim_crawler_jobs(0)                    → LIMIT 0, não reivindica job
 --   as "negado" nem executam (o Postgres barra no privilégio antes).
+--
+-- FOR-226: depois de sql/2026-11-28_for220_3_grid_p_carteira_id.sql, a grid, o contador e os dois combos de ente
+-- devedor ficam na classe 'admin_ou_parceiro' (guard assert_admin_or_parceiro). Este teste detecta a classe:
+-- o parceiro passa a esperar 'ok' na grid e a varredura cobre a classe nova (sem papel e crawler → forbidden).
+-- Antes da FOR-226 o comportamento é o mesmo de sempre.
 -- =====================================================================================================
 
 -- Timeouts: se algum guard estiver inefetivo, a varredura executaria o corpo real com argumentos null (desfeito no
@@ -37,7 +42,11 @@ declare
   k_anon   constant text := '{"role":"anon"}';
   k_srv    constant text := '{"role":"service_role"}';
   k_zero   constant text := $$'00000000-0000-0000-0000-000000000000'::uuid$$;
+  v_226    boolean := false;   -- FOR-226 aplicada (classe admin_ou_parceiro existe)
 begin
+  if to_regclass('for221_backup.classificacao') is not null then
+    execute $q$select exists (select 1 from for221_backup.classificacao where classe = 'admin_ou_parceiro')$q$ into v_226;
+  end if;
   for c in
     select * from (values
       -- cenário,               papel PG,        claims, função (presença),          chamada,                                                         esperado
@@ -58,7 +67,7 @@ begin
       ('crawler',               'authenticated', k_crawl,'contar_processos_incidente', $$select public.contar_processos_incidente(p_q => '00')$$,       'forbidden'),
       ('crawler',               'authenticated', k_crawl,'coleta_config_set_enabled', $$select public.coleta_config_set_enabled('__for221_teste__', true)$$, 'forbidden'),
       ('crawler',               'authenticated', k_crawl,'coleta_config_listar',     $$select count(*) from public.coleta_config_listar()$$,           'forbidden'),
-      ('parceiro',              'authenticated', k_parc, 'contar_processos_incidente', $$select public.contar_processos_incidente(p_q => '00')$$,       'forbidden'),
+      ('parceiro',              'authenticated', k_parc, 'contar_processos_incidente', $$select public.contar_processos_incidente(p_q => '00')$$,       case when v_226 then 'ok' else 'forbidden' end),
       ('parceiro',              'authenticated', k_parc, 'skip_crawler_job',         format('select public.skip_crawler_job(%s, %L)', k_zero, 'FOR-221 teste'), 'forbidden'),
       ('login sem papel',       'authenticated', k_semp, 'contar_processos_incidente', $$select public.contar_processos_incidente(p_q => '00')$$,       'forbidden'),
       ('service_role',          'service_role',  k_srv,  'contar_processos_incidente', $$select public.contar_processos_incidente(p_q => '00')$$,       'ok'),
@@ -107,11 +116,11 @@ begin
              format('select %s(%s)', p.oid::regproc,
                     coalesce((select string_agg('null', ', ') from generate_series(1, p.pronargs)), '')) as chamada
         from pg_proc p
-        join for221_backup.classificacao cl on cl.nome = p.proname and cl.classe in ('admin', 'worker')
+        join for221_backup.classificacao cl on cl.nome = p.proname and cl.classe in ('admin', 'worker', 'admin_ou_parceiro')
        where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
        order by 1
     loop
-      foreach v_got in array case when c.classe = 'admin' then array[k_semp, k_crawl] else array[k_semp] end loop
+      foreach v_got in array case when c.classe in ('admin', 'admin_ou_parceiro') then array[k_semp, k_crawl] else array[k_semp] end loop
         begin
           perform set_config('request.jwt.claims', v_got, true);
           perform set_config('role', 'authenticated', true);
@@ -134,9 +143,9 @@ begin
         end if;
       end loop;
     end loop;
-    v_rep := v_rep || format(E'\n·  varredura do guard: %s funções (admin: sem papel + crawler; worker: sem papel)',
+    v_rep := v_rep || format(E'\n·  varredura do guard: %s funções (admin e admin_ou_parceiro: sem papel + crawler; worker: sem papel)',
       (select count(*) from pg_proc p join for221_backup.classificacao cl on cl.nome = p.proname
-        where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and cl.classe in ('admin', 'worker')));
+        where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and cl.classe in ('admin', 'worker', 'admin_ou_parceiro')));
   end if;
 
   -- Inventário de privilégios (catálogo)
