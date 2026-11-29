@@ -1,7 +1,12 @@
 # Architecture: FOR-226 — grid com `p_carteira_id`, guard admin-ou-parceiro e merges que repontam itens
 
 Base: `.claude/sessions/for-220-modulo-carteira/architecture.md` §3 (papéis), §5 (grid), §6 (merges). Este documento
-detalha só a fase 3; não muda nenhuma decisão de lá.
+detalha só a fase 3. Ajustes de implementação em relação ao texto de lá (sem mudar o comportamento decidido):
+- `partes_passivas_*` continuam `language sql`, só com o guard trocado. O §3 previa convertê-las para plpgsql, mas a FOR-221
+  criou depois o padrão de guard para função sql, e ele é o diff mínimo.
+- `merge_legado_processo` e `merge_legado_incidente` só repontam se o real existir; sem isso, a FK faria falhar um merge que
+  hoje passa.
+- O sandbox é `sql/sandbox/for226_validate_local.sh` (o `for220_validate_local.sh` é o da FOR-222).
 
 ## 1. Antes / depois
 
