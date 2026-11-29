@@ -111,7 +111,6 @@ begin
 
   select count(*) into v_n from pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.proname in ('buscar_processos_incidente', 'contar_processos_incidente')
-     and p.proargnames[array_length(p.proargnames, 1)] is not null
      and 'p_carteira_id' = any(p.proargnames);
   if v_n = 2 and (select count(*) from pg_proc where pronamespace = 'public'::regnamespace
                     and proname in ('buscar_processos_incidente', 'contar_processos_incidente')) = 2 then

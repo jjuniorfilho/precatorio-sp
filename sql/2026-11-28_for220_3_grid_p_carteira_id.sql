@@ -9,8 +9,8 @@
 --
 -- O QUE FAZ (uma transação; idempotente — pode rodar de novo):
 --   1. Confere pré-requisitos (FOR-221 e FOR-222 aplicadas) e drift: cada função a recriar tem de estar igual à
---      definição viva capturada em 2026-11-28 (md5 do corpo, ver sql/sandbox/for226_live_defs/README.md) ou já
---      ter o marcador FOR-226 (reaplicação). Se alguém mudou a função por outro caminho, ABORTA sem sobrescrever.
+--      definição viva capturada em 2026-11-28 (md5 do corpo, ver sql/sandbox/for226_live_defs/README.md) ou à
+--      desta versão (reaplicação). Se alguém mudou a função por outro caminho, ABORTA sem sobrescrever.
 --   2. Backup das definições vivas em for221_backup.for226_funcoes (só na 1ª execução).
 --   3. Helpers: assert_admin_or_parceiro() (mesmo padrão dos assert_* da FOR-221, aceita chamada interna) e
 --      _carteira_incidente_ids(uuid) (avulsos ∪ incidentes dos processos inteiros). Os dois só para service_role.
@@ -22,6 +22,7 @@
 --   6. for221_backup.classificacao: classe nova 'admin_ou_parceiro' para as 4 funções acima (o teste
 --      sql/2026-11-28_for221_2_teste_pos_aplicacao.sql reconhece a classe nova).
 --   7. Auto-checagem: qualquer invariante quebrada desfaz tudo.
+--   8. notify pgrst, 'reload schema': o PostgREST passa a enxergar a assinatura nova assim que a transação fecha.
 --
 -- ORDEM DE APLICAÇÃO (SQL Editor, um por vez):
 --   FOR-222: sql/2026-11-28_for220_1_carteiras_tabelas_helpers.sql → sql/2026-11-28_for220_2_carteiras_rpcs.sql
@@ -56,6 +57,9 @@
 --     execute r.def;
 --     v_fn := to_regprocedure(r.assinatura);
 --     execute format('revoke all on function %s from public, anon, authenticated, service_role', v_fn);
+--     if r.acl is null then
+--       execute format('grant execute on function %s to public', v_fn);   -- ACL default (PUBLIC + dono)
+--     end if;
 --     for a in select distinct x.grantee from aclexplode(r.acl) x
 --               where x.privilege_type = 'EXECUTE' and x.grantee <> 'postgres'::regrole
 --     loop
@@ -73,6 +77,7 @@
 --   raise notice 'FOR-226 rollback SQL 3: ok';
 -- end
 -- $for226_rb3$;
+-- notify pgrst, 'reload schema';   -- PostgREST relê as assinaturas (dispara no commit)
 -- commit;
 -- ROLLBACK-END
 -- =====================================================================================================
@@ -101,32 +106,29 @@ begin
       using errcode = 'P0001';
   end if;
 
-  -- drift: assinatura antiga com o corpo capturado em 2026-11-28, ou assinatura nova já com o marcador FOR-226
+  -- drift: o corpo tem de ser o capturado em 2026-11-28 (md5_vivo) ou o desta versão (md5_novo, reaplicação).
+  -- Qualquer outro texto (alteração por outro caminho, mesmo mantendo os comentários) aborta sem sobrescrever.
   for r in select * from (values
       ('public.buscar_processos_incidente(text,text,text,text,text,text,text,bigint,bigint,boolean,text,date,date,integer,integer,text,integer,boolean,date,date,boolean,text,text,date,date,text,text)',
        'public.buscar_processos_incidente(text,text,text,text,text,text,text,bigint,bigint,boolean,text,date,date,integer,integer,text,integer,boolean,date,date,boolean,text,text,date,date,text,text,uuid)',
-       '55db9c7bf4204a3dc8d9f9f86350cd4e'),
+       '55db9c7bf4204a3dc8d9f9f86350cd4e', '9f9226be09b26c18616cf0e2c5204333'),
       ('public.contar_processos_incidente(text,text,text,text,text,text,text,bigint,bigint,boolean,text,date,date,text,integer,boolean,date,date,boolean,text,text,date,date,text,text)',
        'public.contar_processos_incidente(text,text,text,text,text,text,text,bigint,bigint,boolean,text,date,date,text,integer,boolean,date,date,boolean,text,text,date,date,text,text,uuid)',
-       '4696903ca6b06563d22dd8a0898cf255'),
+       '4696903ca6b06563d22dd8a0898cf255', 'aea41f019bf7cd1e87a8fbebd9764676'),
       ('public.partes_passivas_mais_comuns(integer)', 'public.partes_passivas_mais_comuns(integer)',
-       '47390431892e9de233058cc2366a395c'),
+       '47390431892e9de233058cc2366a395c', 'f61b173d9affad7f969d0a0f704693f3'),
       ('public.partes_passivas_buscar(text,integer)', 'public.partes_passivas_buscar(text,integer)',
-       'dddff073cb3d69c5f38386396724d6ad')
-    ) as t(antiga, nova, md5_vivo)
+       'dddff073cb3d69c5f38386396724d6ad', 'b7f470bd82d6f202e174cd217f769a55')
+    ) as t(antiga, nova, md5_vivo, md5_novo)
   loop
-    v_fn := to_regprocedure(r.antiga);
-    if v_fn is not null and position('FOR-226 guard' in (select prosrc from pg_proc where oid = v_fn)) = 0 then
-      if (select md5(prosrc) from pg_proc where oid = v_fn) <> r.md5_vivo then
-        raise exception 'FOR-226: % mudou desde 2026-11-28 (md5 do corpo diferente). Reveja antes de aplicar; nada foi alterado.', r.antiga
-          using errcode = 'P0001';
-      end if;
-    elsif v_fn is null then
-      v_fn := to_regprocedure(r.nova);
-      if v_fn is null or position('FOR-226 guard' in (select prosrc from pg_proc where oid = v_fn)) = 0 then
-        raise exception 'FOR-226: % não existe (nem a versão nova). Drift; nada foi alterado.', r.antiga
-          using errcode = 'P0001';
-      end if;
+    v_fn := coalesce(to_regprocedure(r.antiga), to_regprocedure(r.nova));
+    if v_fn is null then
+      raise exception 'FOR-226: % não existe (nem a versão nova). Drift; nada foi alterado.', r.antiga
+        using errcode = 'P0001';
+    end if;
+    if (select md5(prosrc) from pg_proc where oid = v_fn) not in (r.md5_vivo, r.md5_novo) then
+      raise exception 'FOR-226: % mudou desde 2026-11-28 (md5 do corpo diferente do vivo e desta versão). Reveja antes de aplicar; nada foi alterado.', v_fn
+        using errcode = 'P0001';
     end if;
   end loop;
 end
@@ -508,5 +510,8 @@ begin
   raise notice 'FOR-226 SQL 3: ok';
 end
 $for226_check3$;
+
+-- A assinatura de buscar/contar mudou: o PostgREST precisa reler o schema (o NOTIFY só dispara no commit).
+notify pgrst, 'reload schema';
 
 commit;

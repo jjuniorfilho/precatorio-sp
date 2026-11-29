@@ -9,7 +9,7 @@
 --
 -- O QUE FAZ (uma transação; idempotente):
 --   1. Pré-requisitos (carteira_itens da FOR-222; assert_admin_or_crawler da FOR-221) e drift (md5 do corpo de
---      cada merge igual ao capturado em 2026-11-28, ou marcador FOR-226 de uma aplicação anterior).
+--      cada merge igual ao capturado em 2026-11-28 ou ao desta versão, numa reaplicação).
 --   2. Backup das definições vivas em for221_backup.for226_funcoes (só na 1ª execução).
 --   3. create or replace dos 4 merges: texto vivo + (antes do delete) dedupe e update de carteira_itens.
 --      Mesma assinatura → ACL e guard da FOR-221 preservados. Nada mais muda.
@@ -65,19 +65,19 @@ begin
     raise exception 'FOR-226: FOR-221 não aplicada (falta assert_admin_or_crawler()).' using errcode = 'P0001';
   end if;
   for r in select * from (values
-      ('public.merge_legado_processo(uuid,uuid)',                              '39070ea38ec6add6964b2ad9e4621d02'),
-      ('public.merge_legado_processo_para_cumprimento(uuid,uuid,uuid)',        '34114f27bf9c58334701c4cbd5010d60'),
-      ('public.merge_legado_cumprimento_para_principal(uuid,uuid)',            '6ac58c7897626c57f7522509a36e64d0'),
-      ('public.merge_legado_incidente(uuid,uuid)',                             '41da182065b1133c06c70746a31ad8d6')
-    ) as t(fn, md5_vivo)
+      ('public.merge_legado_processo(uuid,uuid)',                       '39070ea38ec6add6964b2ad9e4621d02', 'b82320d011fc951a9d9ac0fc8cee65d0'),
+      ('public.merge_legado_processo_para_cumprimento(uuid,uuid,uuid)', '34114f27bf9c58334701c4cbd5010d60', '82c8189fe96fd616f15da731a9c2a6f5'),
+      ('public.merge_legado_cumprimento_para_principal(uuid,uuid)',     '6ac58c7897626c57f7522509a36e64d0', '48c21d7b615d35a7124896ffa608af40'),
+      ('public.merge_legado_incidente(uuid,uuid)',                      '41da182065b1133c06c70746a31ad8d6', '9d776784a26a103d2fdf33edca5ef082')
+    ) as t(fn, md5_vivo, md5_novo)
   loop
     v_fn := to_regprocedure(r.fn);
     if v_fn is null then
       raise exception 'FOR-226: % não existe. Drift; nada foi alterado.', r.fn using errcode = 'P0001';
     end if;
-    if position('FOR-226' in (select prosrc from pg_proc where oid = v_fn)) = 0
-       and (select md5(prosrc) from pg_proc where oid = v_fn) <> r.md5_vivo then
-      raise exception 'FOR-226: % mudou desde 2026-11-28 (md5 do corpo diferente). Reveja antes de aplicar; nada foi alterado.', r.fn
+    -- o corpo tem de ser o vivo de 2026-11-28 ou o desta versão (reaplicação); qualquer outro aborta
+    if (select md5(prosrc) from pg_proc where oid = v_fn) not in (r.md5_vivo, r.md5_novo) then
+      raise exception 'FOR-226: % mudou desde 2026-11-28 (md5 do corpo diferente do vivo e desta versão). Reveja antes de aplicar; nada foi alterado.', r.fn
         using errcode = 'P0001';
     end if;
   end loop;

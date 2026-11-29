@@ -104,9 +104,11 @@ afetados (o incidente continua existindo).
 ## 5. Segurança operacional do apply
 
 - **Pré-requisitos** (aborta cedo, sem criar nada): `is_admin_or_parceiro()`, `is_internal_call()`, `_carteira_acesso(uuid)`, `carteira_itens`, `for221_backup.classificacao`.
-- **Drift**: antes de recriar, compara `md5(prosrc)` de cada função com o valor capturado em prod. Se a função já tem
-  o marcador `FOR-226` (reaplicação), segue; se o texto mudou por outro caminho (ex.: Lovable), aborta em vez de
-  sobrescrever.
+- **Drift**: antes de recriar, compara `md5(prosrc)` de cada função com o valor capturado em prod **ou** com o desta
+  versão (reaplicação). Qualquer outro texto (ex.: alteração pelo Lovable, mesmo mantendo os comentários) aborta em
+  vez de sobrescrever.
+- **PostgREST**: `notify pgrst, 'reload schema'` antes do `commit` do SQL 3 e no rollback dele (a assinatura muda;
+  sem o reload, a RPC fica fora do cache até a próxima recarga). Mesmo padrão de `2026-11-28_filtro_segredo_justica_grid.sql`.
 - **Backup**: `for221_backup.for226_funcoes(nome, assinatura, def, acl)`, gravado só na 1ª execução
   (`on conflict do nothing`); schema já sem acesso para anon/authenticated.
 - **ROLLBACK** no cabeçalho de cada arquivo, entre marcadores `ROLLBACK-BEGIN`/`ROLLBACK-END`: recria as

@@ -57,3 +57,12 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
   - carteira (3 uuids aleatórios): `Index Scan using incidentes_pkey` (Index Cond id = ANY), custo total 65; contar: pkey, custo 16;
   - helper `_carteira_incidente_ids`: `carteira_itens_*_uidx` + `idx_incidentes_processo_id`.
 - Achado de teste: `string_agg(... order by 1)` ordena por constante, não pela 1ª coluna; corrigido no sandbox.
+- Code review (code-reviewer, 2026-11-29). Aplicado:
+  - `notify pgrst, 'reload schema'` no SQL 3 e no rollback dele, porque a assinatura muda;
+  - checagem de drift por md5 {vivo, desta versão}, sem confiar no marcador; sandbox cobre a reaplicação sobre a versão alterada por fora;
+  - rollback com ACL nula volta ao default;
+  - condição inócua removida do teste 3e4.
+  Sandbox: 90 ✔.
+- **Para decisão do lead/produto (não alterado):** em `merge_legado_cumprimento_para_principal`, o "processo atual" é um processo real que vira cumprimento do principal. Com o item `tipo='processo'` repontado (§6), a carteira passa a mostrar todos os incidentes do principal, inclusive os de outros cumprimentos. Alternativa: converter o item em itens avulsos dos incidentes que estavam no processo atual. Isso conta no `max_itens`.
+- Conhecido, baixa probabilidade (não alterado): um `carteira_adicionar` do processo real na mesma carteira, concorrente entre o dedupe e o `update`, faz o merge falhar com 23505. O job do crawler é refeito. Alternativa: `insert ... on conflict do nothing` e deixar o cascade apagar os itens do legado.
+- `_carteira_acesso` não aceita chamada interna sem JWT: com `p_carteira_id`, o SQL Editor ou o cron recebem `forbidden`. É coerente com as RPCs `carteira_*`.

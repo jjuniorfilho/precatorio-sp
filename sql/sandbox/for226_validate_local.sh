@@ -288,6 +288,26 @@ eq "$(val "select pg_get_function_result('public.contar_processos_incidente($C_O
 eq "$(val "select string_agg(classe||'='||n, ',' order by classe) from (select classe, count(*) n from for221_backup.classificacao group by 1) x")" \
    "admin=23,admin_ou_parceiro=4,fechada=55,helper=6,worker=27" "classificação: 4 funções em admin_ou_parceiro + 2 helpers novos"
 
+# drift na REAPLICAÇÃO: função já da FOR-226 alterada por fora (mantendo o marcador) → reaplicar aborta
+psql_ -d sandbox -c "$(val "select pg_get_functiondef('public.partes_passivas_buscar(text,integer)'::regprocedure)" | sed 's/order by n_processos desc/order by n_processos desc  -- mudança externa/')"
+saida="$(psql_ -d sandbox -f "$SQL3" 2>&1 || true)"
+contem "$saida" "mudou desde 2026-11-28" "SQL 3 reaplicado sobre versão FOR-226 alterada por fora (marcador mantido): aborta"
+psql_ -d sandbox -c "$(val "select pg_get_functiondef('public.merge_legado_incidente(uuid,uuid)'::regprocedure)" | sed 's/  delete from partes     where/  delete from partes  where/')"
+saida="$(psql_ -d sandbox -f "$SQL4" 2>&1 || true)"
+contem "$saida" "merge_legado_incidente(uuid,uuid) mudou desde 2026-11-28" "SQL 4 reaplicado sobre versão FOR-226 alterada por fora: aborta"
+# restaura as versões FOR-226 a partir do próprio arquivo (só os CREATE das duas funções)
+python3 - "$SQL3" "$SQL4" > "$TMP/restaura.sql" <<'PY'
+import re, sys
+for f, nome in ((sys.argv[1], 'partes_passivas_buscar'), (sys.argv[2], 'merge_legado_incidente')):
+    s = open(f).read()
+    print(re.search(r'CREATE OR REPLACE FUNCTION public\.' + nome + r'\(.*?\$function\$;\n', s, re.S).group(0))
+PY
+psql_ -d sandbox -f "$TMP/restaura.sql" >/dev/null
+psql_ -d sandbox -f "$SQL3" >/dev/null 2>&1 || falha "reapply do SQL 3 após restaurar falhou"
+psql_ -d sandbox -f "$SQL4" >/dev/null 2>&1 || falha "reapply do SQL 4 após restaurar falhou"
+[[ "$(defs)" == "$m1" ]] || falha "restauração não voltou ao estado aplicado"
+ok "versões FOR-226 restauradas; reaplicação volta a passar"
+
 # ---- O texto novo = texto vivo + só os trechos esperados ---------------------------------------------
 # diff do corpo vivo × novo: só pode sair a linha do guard da FOR-221; só podem entrar o guard novo, a
 # declaração de v_ids e o bloco "if p_carteira_id is not null ... end if;" (+ linha em branco)
