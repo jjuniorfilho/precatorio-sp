@@ -114,4 +114,6 @@ critical-rules.md (exceção CPF/CNPJ do parceiro; desativação imediata) e bac
 - Nome dos arquivos com prefixo for232_233 (pedido do lead), um arquivo por issue (1 = FOR-232, 2 = FOR-233).
 - Sandbox depois dos ajustes: 81 ✔ / 0 ✘.
 
-## FASE 6 — pre-pr + PR [Em Progresso ⏰]
+## FASE 6 — pre-pr + PR [Completada ✅]
+
+- PR: https://github.com/jjuniorfilho/precatorio-sp/pull/65 (base main; status no Linear não movido — fica com o lead)
