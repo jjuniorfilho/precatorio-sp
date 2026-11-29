@@ -19,6 +19,7 @@ declare
   c        record;
   v_rep    text := '';
   v_falhas integer := 0;
+  v_falhas_antes integer;
   v_ok     integer := 0;
   v_got    text;
   v_state  text;
@@ -52,12 +53,16 @@ begin
       ('resumo_descobertas_mv: anon sem EXECUTE',
        to_regprocedure('public.resumo_descobertas_mv()') is not null
        and not has_function_privilege('anon', 'public.resumo_descobertas_mv()', 'execute')),
-      ('sequências djen_*: anon sem nada, authenticated sem UPDATE e com USAGE',
+      ('sequências de public: anon sem nada e authenticated sem UPDATE',
        not exists (select 1 from pg_class s
                     where s.relnamespace = 'public'::regnamespace and s.relkind = 'S'
                       and (has_sequence_privilege('anon', s.oid, 'select,usage,update')
-                           or has_sequence_privilege('authenticated', s.oid, 'update')
-                           or not has_sequence_privilege('authenticated', s.oid, 'usage'))))
+                           or has_sequence_privilege('authenticated', s.oid, 'update')))),
+      ('sequências djen_*: authenticated com USAGE (insert do worker com login crawler)',
+       not exists (select 1 from pg_class s
+                    where s.relnamespace = 'public'::regnamespace and s.relkind = 'S'
+                      and s.relname in ('djen_advogados_id_seq', 'djen_depre_id_seq', 'djen_link_diag_id_seq')
+                      and not has_sequence_privilege('authenticated', s.oid, 'usage')))
     ) as t(nome, passou)
   loop
     if c.passou then
@@ -67,14 +72,16 @@ begin
     end if;
   end loop;
 
+  v_falhas_antes := v_falhas;
   -- Varredura: MV, view sem security_invoker, tabela sem RLS em public com qualquer leitura para anon/authenticated
   for c in
     select cl.relname::text as obj, cl.oid as relid, cl.relkind
       from pg_class cl
      where cl.relnamespace = 'public'::regnamespace
        and (cl.relkind = 'm'
-            or (cl.relkind = 'v' and not coalesce('security_invoker=true' = any(cl.reloptions), false)
-                                 and not coalesce('security_invoker=on' = any(cl.reloptions), false))
+            or (cl.relkind = 'v' and not exists (select 1 from unnest(coalesce(cl.reloptions, '{}')) o
+                                                  where lower(o) in ('security_invoker=true', 'security_invoker=on',
+                                                                     'security_invoker=1', 'security_invoker=yes')))
             or (cl.relkind in ('r', 'p') and not cl.relrowsecurity))
        and (has_table_privilege('anon', cl.oid, 'select') or has_table_privilege('authenticated', cl.oid, 'select'))
      order by 1
@@ -86,12 +93,24 @@ begin
       v_rep := v_rep || format(E'\n✘  %s (relkind %s) sem RLS e legível por anon/authenticated', c.obj, c.relkind);
     end if;
   end loop;
-  if not exists (select 1 from pg_class cl
-                  where cl.relnamespace = 'public'::regnamespace
-                    and (cl.relkind = 'm' or (cl.relkind in ('r', 'p') and not cl.relrowsecurity))
-                    and cl.relname <> 'mv_resumo_descobertas'
-                    and (has_table_privilege('anon', cl.oid, 'select') or has_table_privilege('authenticated', cl.oid, 'select'))) then
-    v_ok := v_ok + 1; v_rep := v_rep || E'\n✔  varredura: nenhuma MV/tabela sem RLS em public legível por anon/authenticated';
+  if v_falhas = v_falhas_antes then
+    v_ok := v_ok + 1; v_rep := v_rep || E'\n✔  varredura: nenhuma MV, view sem security_invoker ou tabela sem RLS em public legível por anon/authenticated';
+  end if;
+
+  -- PG 17+: MAINTAIN (refresh/vacuum) também não pode sobrar para anon/authenticated nos objetos fechados
+  if current_setting('server_version_num')::int >= 170000 then
+    for c in
+      select cl.relname::text as obj
+        from pg_class cl
+       where cl.relnamespace = 'public'::regnamespace
+         and cl.relname in ('mv_processos_agrupado', 'mv_advogado_carteira', 'mv_resumo_descobertas',
+                            'backfill_numero_depre_estado', 'backfill_valor_depre_estado')
+         and exists (select 1 from aclexplode(cl.relacl) a
+                      where a.grantee in ('anon'::regrole, 'authenticated'::regrole) and a.privilege_type <> 'SELECT')
+    loop
+      v_falhas := v_falhas + 1;
+      v_rep := v_rep || format(E'\n✘  %s: anon/authenticated com privilégio além de SELECT', c.obj);
+    end loop;
   end if;
 
   -- ---- chamadas por papel --------------------------------------------------------------------------

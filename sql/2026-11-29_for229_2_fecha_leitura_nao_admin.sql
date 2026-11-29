@@ -26,27 +26,37 @@
 -- Teste pós-aplicação: sql/2026-11-29_for229_teste_pos_aplicacao.sql e sql/2026-11-28_for221_2_teste_pos_aplicacao.sql.
 -- Validação local: sql/sandbox/for229_validate_local.sh.
 --
--- ROLLBACK (rode antes o do 2b, se ele foi aplicado). Copie as linhas entre os marcadores sem o prefixo "-- ":
+-- ROLLBACK (antes: voltar o frontend para .from('mv_resumo_descobertas') e rodar o rollback do 2b, se aplicado;
+-- sem isso o card de resumo do /admin fica zerado). Copie as linhas entre os marcadores sem o prefixo "-- ":
 -- ROLLBACK-BEGIN
 -- begin;
 -- set local role postgres;
 -- set local lock_timeout = '15s';
 -- do $for229_rb2$
 -- declare
---   r record;
+--   r   record;
+--   v_n integer := 0;
 -- begin
 --   if to_regclass('for221_backup.for229_acl') is null then
 --     raise exception 'FOR-229 rollback SQL 2: for221_backup.for229_acl não existe; nada a restaurar';
 --   end if;
---   for r in select b.objeto, b.relkind, a.grantee::regrole::text as grantee, a.privilege_type
+--   if exists (select 1 from for221_backup.for229_acl where to_regclass(objeto) is null) then
+--     raise exception 'FOR-229 rollback SQL 2: objeto do backup não existe mais: %',
+--       (select string_agg(objeto, ', ') from for221_backup.for229_acl where to_regclass(objeto) is null);
+--   end if;
+--   for r in select b.objeto, b.relkind, a.grantee::regrole::text as grantee, a.privilege_type, a.is_grantable
 --              from for221_backup.for229_acl b
 --              cross join lateral aclexplode(b.acl) a
---             where to_regclass(b.objeto) is not null
---               and a.grantee in ('anon'::regrole, 'authenticated'::regrole)
+--             where a.grantee in ('anon'::regrole, 'authenticated'::regrole)
 --   loop
---     execute format('grant %s on %s %s to %I', r.privilege_type,
---                    case when r.relkind = 'S' then 'sequence' else 'table' end, r.objeto, r.grantee);
+--     execute format('grant %s on %s %s to %I%s', r.privilege_type,
+--                    case when r.relkind = 'S' then 'sequence' else 'table' end, r.objeto, r.grantee,
+--                    case when r.is_grantable then ' with grant option' else '' end);
+--     v_n := v_n + 1;
 --   end loop;
+--   if v_n = 0 then
+--     raise exception 'FOR-229 rollback SQL 2: nenhum privilégio de anon/authenticated no backup; nada foi restaurado';
+--   end if;
 --   drop function if exists public.resumo_descobertas_mv();
 --   delete from for221_backup.classificacao where nome = 'resumo_descobertas_mv';
 --   raise notice 'FOR-229 rollback SQL 2: ok';
@@ -90,7 +100,7 @@ create table if not exists for221_backup.for229_acl (
 revoke all on table for221_backup.for229_acl from public, anon, authenticated;
 
 insert into for221_backup.for229_acl (objeto, relkind, acl)
-select c.oid::regclass::text, c.relkind, c.relacl
+select format('%I.%I', 'public', c.relname), c.relkind, c.relacl
   from pg_class c
  where c.relnamespace = 'public'::regnamespace
    and c.relname in ('mv_processos_agrupado', 'mv_advogado_carteira', 'mv_resumo_descobertas',
@@ -181,6 +191,8 @@ begin
     continue when to_regclass(v_obj) is null;
     foreach v_role in array array['anon', 'authenticated'] loop
       if has_table_privilege(v_role, v_obj, 'insert,update,delete,truncate,references,trigger')
+         or exists (select 1 from aclexplode((select relacl from pg_class where oid = v_obj::regclass)) a
+                     where a.grantee = v_role::regrole and a.privilege_type not in ('SELECT'))
          or (has_table_privilege(v_role, v_obj, 'select')
              and not (v_obj = 'public.mv_resumo_descobertas' and v_role = 'authenticated')) then
         raise exception 'FOR-229: % ainda tem privilégio para % ', v_obj, v_role;

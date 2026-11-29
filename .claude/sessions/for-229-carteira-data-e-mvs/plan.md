@@ -4,9 +4,9 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
 Fases sequenciais (cada uma depende da anterior); dentro da fase 3 os cenários do sandbox podem ser escritos junto
 com os arquivos das fases 1 e 2.
 
-## FASE 1 — SQL 1: data na carteira [Não Iniciada ⏳]
+## FASE 1 — SQL 1: data na carteira [Completada ✅]
 
-### `sql/2026-11-29_for229_1_carteira_data.sql` [Não Iniciada ⏳]
+### `sql/2026-11-29_for229_1_carteira_data.sql` [Completada ✅]
 - Cabeçalho (por quê, o que faz, ordem, ROLLBACK entre marcadores).
 - Pré-requisitos; drift por md5 do `prosrc` (vivo × novo) + retorno de `carteira_marcas`.
 - Backup `for221_backup.for229_funcoes`.
@@ -16,9 +16,9 @@ com os arquivos das fases 1 e 2.
 
 ### Comentários:
 
-## FASE 2 — SQL 2 e 2b: fechar leitura [Não Iniciada ⏳]
+## FASE 2 — SQL 2 e 2b: fechar leitura [Completada ✅]
 
-### `sql/2026-11-29_for229_2_fecha_leitura_nao_admin.sql` [Não Iniciada ⏳]
+### `sql/2026-11-29_for229_2_fecha_leitura_nao_admin.sql` [Completada ✅]
 - Pré-requisitos (`assert_admin`, `for221_backup.classificacao`).
 - RPC `resumo_descobertas_mv()` com guard; grants; classificação `admin`.
 - Revoke em `mv_processos_agrupado`, `mv_advogado_carteira`, `backfill_numero_depre_estado`, `backfill_valor_depre_estado`
@@ -26,28 +26,38 @@ com os arquivos das fases 1 e 2.
   sequências `djen_*_id_seq`: tudo de anon, UPDATE de authenticated. Cada objeto com `to_regclass` (ausente = pula com notice).
 - Auto-checagem. ROLLBACK no cabeçalho (re-grant do estado anterior; drop da RPC; tira da classificação).
 
-### `sql/2026-11-29_for229_2b_fecha_mv_resumo_descobertas.sql` [Não Iniciada ⏳]
+### `sql/2026-11-29_for229_2b_fecha_mv_resumo_descobertas.sql` [Completada ✅]
 - Aborta se a RPC não existir. `revoke select on mv_resumo_descobertas from authenticated`. ROLLBACK no cabeçalho.
 
 ### Comentários:
 
-## FASE 3 — Testes [Não Iniciada ⏳]
+## FASE 3 — Testes [Completada ✅]
 
-### `sql/2026-11-29_for229_teste_pos_aplicacao.sql` [Não Iniciada ⏳]
+### `sql/2026-11-29_for229_teste_pos_aplicacao.sql` [Completada ✅]
 - DO com RAISE EXCEPTION final; catálogo + chamadas leves por papel.
 
-### `sql/sandbox/for229_validate_local.sh` [Não Iniciada ⏳]
+### `sql/sandbox/for229_validate_local.sh` [Completada ✅]
 - Porta 54365. FOR-221 real (modo sandbox), FOR-222 SQL 1/2 reais (md5 = prod), objetos com ACL de prod, arquivos 1/2/2b.
 - Cenários: ver architecture.md §4.
 
-### Ajuste `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql` [Não Iniciada ⏳]
+### Ajuste `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql` [Completada ✅]
 - Mensagem informativa da contagem de funções executáveis por authenticated.
 
-### Regra em `docs/technical-context/briefing/critical-rules.md` [Não Iniciada ⏳]
+### Regra em `docs/technical-context/briefing/critical-rules.md` [Completada ✅]
 - MV/tabela sem RLS nova em `public`: `revoke all ... from anon, authenticated` (leitura via RPC com guard).
 
 ### Comentários:
 
-## FASE 4 — Gate, revisão, PR [Não Iniciada ⏳]
+### Comentários (fases 1–3):
+- md5 das versões novas: carteira_marcas `9f30f3a996a0b2cca1fd3d55eec94faa`, carteira_mover_item `329fb17b5edffeeac96f5b2d8cf64841` (aceitos no drift e conferidos na auto-checagem).
+- Sandbox `sql/sandbox/for229_validate_local.sh`: TODOS OS CENÁRIOS PASSARAM (FOR-221/222 reais, md5 vivos = prod).
+- Revisão (code-reviewer) aplicada: checagem de sequências separada (anon/UPDATE em todas; USAGE só nas djen); varredura
+  reconhece variações de `security_invoker` e inclui views no ✔; MAINTAIN (PG 17) conferido; backup de ACL com nome
+  qualificado e rollback que falha alto; rollback do SQL 1 refaz a ACL do backup; auto-checagem confere os md5 novos.
+- Para o frontend: `adicionado_em` pode vir null (coluna `created_at` aceita null); tratar como "sem data".
+- Se o SQL 2 abortar em "ainda tem privilégio", a causa provável é grantor diferente de postgres (REVOKE vira no-op).
+- Merges da FOR-226 com `on conflict do nothing` mantêm a data do destino (anterior a esta issue).
+
+## FASE 4 — Gate, revisão, PR [Em Progresso ⏰]
 - `fleet-gate.sh`, code-reviewer (1 subagente por vez), pre-pr, PR com base `main`, ordem de aplicação e a linha do
   frontend (`src/lib/api/processos.ts:144`).

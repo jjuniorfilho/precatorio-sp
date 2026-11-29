@@ -38,8 +38,14 @@
 --   for r in select * from for221_backup.for229_funcoes order by assinatura loop
 --     execute r.def;
 --   end loop;
---   revoke all on function public.carteira_marcas(uuid[]) from public, anon;
---   grant execute on function public.carteira_marcas(uuid[]) to authenticated, service_role;
+--   -- ACL de antes, a partir do backup (drop + create perdeu a de carteira_marcas)
+--   revoke all on function public.carteira_marcas(uuid[]) from public, anon, authenticated, service_role;
+--   for r in select a.grantee::regrole::text as grantee
+--              from for221_backup.for229_funcoes b cross join lateral aclexplode(b.acl) a
+--             where b.nome = 'carteira_marcas' and a.privilege_type = 'EXECUTE' and a.grantee <> 0
+--   loop
+--     execute format('grant execute on function public.carteira_marcas(uuid[]) to %I', r.grantee);
+--   end loop;
 --   raise notice 'FOR-229 rollback SQL 1: ok';
 -- end
 -- $for229_rb1$;
@@ -260,6 +266,11 @@ begin
       raise exception 'FOR-229: ACL inesperada em %', v_acl;
     end if;
   end loop;
+  if (select string_agg(md5(prosrc), ',' order by proname) from pg_proc
+       where pronamespace = 'public'::regnamespace and proname in ('carteira_marcas', 'carteira_mover_item'))
+     <> '9f30f3a996a0b2cca1fd3d55eec94faa,329fb17b5edffeeac96f5b2d8cf64841' then
+    raise exception 'FOR-229: md5 das versões novas difere do registrado no drift (seção 1); a reaplicação abortaria';
+  end if;
   if (select count(*) from for221_backup.for229_funcoes) <> 2 then
     raise exception 'FOR-229: backup incompleto em for221_backup.for229_funcoes';
   end if;
