@@ -11,11 +11,19 @@
 --   1. Pré-requisitos (carteira_itens da FOR-222; assert_admin_or_crawler da FOR-221) e drift (md5 do corpo de
 --      cada merge igual ao capturado em 2026-11-28 ou ao desta versão, numa reaplicação).
 --   2. Backup das definições vivas em for221_backup.for226_funcoes (só na 1ª execução).
---   3. create or replace dos 4 merges: texto vivo + (antes do delete) dedupe e update de carteira_itens.
---      Mesma assinatura → ACL e guard da FOR-221 preservados. Nada mais muda.
---      merge_legado_processo e merge_legado_incidente só repontam se o real existir (hoje eles não exigem isso;
---      sem a condição, a FK de carteira_itens faria o merge falhar). Se o real não existir, o cascade apaga o
---      item como antes.
+--   3. create or replace dos 4 merges: texto vivo + bloco de carteira antes do delete; nada mais muda (mesma
+--      assinatura → ACL e guard da FOR-221 preservados).
+--      - merge_legado_processo, _processo_para_cumprimento e _incidente: os itens do legado ganham uma cópia com o
+--        id real (insert ... select ... on conflict do nothing) e o item legado sai pelo cascade do delete. Se o
+--        real já está na mesma carteira (inclusive inserido em paralelo por carteira_adicionar), fica o item do
+--        destino: o merge nunca falha por 23505. created_at do item legado é mantido no item novo.
+--      - merge_legado_processo e merge_legado_incidente só copiam se o real existir (hoje eles não exigem isso;
+--        sem a condição, a FK faria o merge falhar). Sem real, o item sai pelo cascade, como antes.
+--      - merge_legado_cumprimento_para_principal: o processo atual é real e vira cumprimento do principal. O item
+--        "processo inteiro" dele é CONVERTIDO em itens avulsos dos incidentes que estavam nele (capturados antes
+--        de o merge movê-los), e o item processo sai. Não vira "principal inteiro", que traria incidentes de outros
+--        cumprimentos (decisão de produto de 2026-11-29). A conversão é ação do sistema e NÃO passa pelo limite
+--        max_itens do dono: o merge do crawler não pode falhar por limite comercial.
 --   4. Auto-checagem.
 --
 -- Ordem: FOR-222 SQL 1 → SQL 2 → FOR-226 SQL 3 → ESTE arquivo → testes pós-aplicação
@@ -65,10 +73,10 @@ begin
     raise exception 'FOR-226: FOR-221 não aplicada (falta assert_admin_or_crawler()).' using errcode = 'P0001';
   end if;
   for r in select * from (values
-      ('public.merge_legado_processo(uuid,uuid)',                       '39070ea38ec6add6964b2ad9e4621d02', 'b82320d011fc951a9d9ac0fc8cee65d0'),
-      ('public.merge_legado_processo_para_cumprimento(uuid,uuid,uuid)', '34114f27bf9c58334701c4cbd5010d60', '82c8189fe96fd616f15da731a9c2a6f5'),
-      ('public.merge_legado_cumprimento_para_principal(uuid,uuid)',     '6ac58c7897626c57f7522509a36e64d0', '48c21d7b615d35a7124896ffa608af40'),
-      ('public.merge_legado_incidente(uuid,uuid)',                      '41da182065b1133c06c70746a31ad8d6', '9d776784a26a103d2fdf33edca5ef082')
+      ('public.merge_legado_processo(uuid,uuid)',                       '39070ea38ec6add6964b2ad9e4621d02', 'b7db52a3dc0a09b9584a7b794ccf81e2'),
+      ('public.merge_legado_processo_para_cumprimento(uuid,uuid,uuid)', '34114f27bf9c58334701c4cbd5010d60', 'af99d97a6f89af4f14e6497e85328e82'),
+      ('public.merge_legado_cumprimento_para_principal(uuid,uuid)',     '6ac58c7897626c57f7522509a36e64d0', '61b69aeb6ba14b568d501077357e9796'),
+      ('public.merge_legado_incidente(uuid,uuid)',                      '41da182065b1133c06c70746a31ad8d6', '7805ae3959349551db1fcc9cf6c950c4')
     ) as t(fn, md5_vivo, md5_novo)
   loop
     v_fn := to_regprocedure(r.fn);
@@ -132,13 +140,16 @@ begin
   end if;
   update incidentes set processo_id = p_real_id where processo_id = p_legado_id;
   update partes     set processo_id = p_real_id where processo_id = p_legado_id;
-  -- FOR-226: itens de carteira do processo legado passam para o real antes do delete (o cascade os apagaria em silêncio).
-  -- Se o real já está na mesma carteira, o item legado só sai (dedupe).
-  if exists (select 1 from processos where id = p_real_id) then
-    delete from carteira_itens a using carteira_itens b
-     where a.tipo = 'processo' and a.processo_id = p_legado_id
-       and b.tipo = 'processo' and b.processo_id = p_real_id and b.carteira_id = a.carteira_id;
-    update carteira_itens set processo_id = p_real_id where tipo = 'processo' and processo_id = p_legado_id;
+  if exists (select 1 from processos where id = p_real_id) then   -- FOR-226: sem real, o item sai pelo cascade (como antes)
+    -- FOR-226: os itens de carteira do processo legado passam para o real antes do delete (o cascade os apagaria).
+    -- insert ... on conflict do nothing: se o real já está na mesma carteira (inclusive inserido em paralelo), fica o
+    -- item do destino; nunca levanta 23505. O item legado sai pelo cascade do delete abaixo. created_at do legado é
+    -- mantido no item novo ("na carteira desde").
+    insert into carteira_itens (carteira_id, tipo, processo_id, created_at)
+    select ci.carteira_id, 'processo', p_real_id, ci.created_at
+      from carteira_itens ci
+     where ci.tipo = 'processo' and ci.processo_id = p_legado_id
+    on conflict do nothing;
   end if;
   delete from processos where id = p_legado_id;
 end; $function$;
@@ -172,12 +183,15 @@ begin
    where processo_id = p_legado_processo_id;
   update partes       set processo_id = p_real_processo_id where processo_id = p_legado_processo_id;
   update cumprimentos set processo_id = p_real_processo_id where processo_id = p_legado_processo_id;
-  -- FOR-226: itens de carteira do processo legado passam para o real antes do delete (o cascade os apagaria em silêncio).
-  -- Se o real já está na mesma carteira, o item legado só sai (dedupe).
-  delete from carteira_itens a using carteira_itens b
-   where a.tipo = 'processo' and a.processo_id = p_legado_processo_id
-     and b.tipo = 'processo' and b.processo_id = p_real_processo_id and b.carteira_id = a.carteira_id;
-  update carteira_itens set processo_id = p_real_processo_id where tipo = 'processo' and processo_id = p_legado_processo_id;
+  -- FOR-226: os itens de carteira do processo legado passam para o real antes do delete (o cascade os apagaria).
+  -- insert ... on conflict do nothing: se o real já está na mesma carteira (inclusive inserido em paralelo), fica o
+  -- item do destino; nunca levanta 23505. O item legado sai pelo cascade do delete abaixo. created_at do legado é
+  -- mantido no item novo ("na carteira desde").
+  insert into carteira_itens (carteira_id, tipo, processo_id, created_at)
+  select ci.carteira_id, 'processo', p_real_processo_id, ci.created_at
+    from carteira_itens ci
+   where ci.tipo = 'processo' and ci.processo_id = p_legado_processo_id
+  on conflict do nothing;
   delete from processos where id = p_legado_processo_id;
 end; $function$;
 
@@ -215,6 +229,20 @@ begin
 
   update cumprimentos set processo_id = p_processo_principal_id where processo_id = p_processo_atual_id;
 
+  -- FOR-226: aqui o processo atual é REAL e vira cumprimento do principal. Um item "processo inteiro" dele NÃO vira
+  -- "principal inteiro" (traria incidentes de outros cumprimentos que o usuário nunca escolheu): é convertido em
+  -- itens avulsos dos incidentes que estão no processo atual AGORA (antes do update abaixo movê-los), e o item
+  -- processo sai. on conflict do nothing: avulso já existente fica como está (nunca 23505). Ação do sistema: NÃO
+  -- passa pelo limite max_itens do dono (o merge do crawler não pode falhar por limite). created_at do item
+  -- processo é mantido nos avulsos novos.
+  insert into carteira_itens (carteira_id, tipo, incidente_id, created_at)
+  select ci.carteira_id, 'incidente', i.id, ci.created_at
+    from carteira_itens ci
+    join incidentes i on i.processo_id = p_processo_atual_id
+   where ci.tipo = 'processo' and ci.processo_id = p_processo_atual_id
+  on conflict do nothing;
+  delete from carteira_itens where tipo = 'processo' and processo_id = p_processo_atual_id;
+
   -- coalesce: nunca sobrescreve um cumprimento_id que já existisse por outro motivo — só
   -- preenche quem estava NULL (heurística do legado, FOR-178/FOR-177d). Filtra pelo
   -- processo_id ORIGINAL (p_processo_atual_id) — por isso roda num único UPDATE, antes de
@@ -226,12 +254,6 @@ begin
 
   update partes set processo_id = p_processo_principal_id where processo_id = p_processo_atual_id;
 
-  -- FOR-226: itens de carteira do processo legado passam para o real antes do delete (o cascade os apagaria em silêncio).
-  -- Se o real já está na mesma carteira, o item legado só sai (dedupe).
-  delete from carteira_itens a using carteira_itens b
-   where a.tipo = 'processo' and a.processo_id = p_processo_atual_id
-     and b.tipo = 'processo' and b.processo_id = p_processo_principal_id and b.carteira_id = a.carteira_id;
-  update carteira_itens set processo_id = p_processo_principal_id where tipo = 'processo' and processo_id = p_processo_atual_id;
   delete from processos where id = p_processo_atual_id;
 end; $function$;
 
@@ -249,13 +271,15 @@ begin
   ) then
     return;
   end if;
-  -- FOR-226: itens de carteira do incidente legado passam para o real antes do delete (o cascade os apagaria em silêncio).
-  -- Se o real já está na mesma carteira, o item legado só sai (dedupe).
+  -- FOR-226: os itens de carteira do incidente legado passam para o real antes do delete (o cascade os apagaria).
+  -- on conflict do nothing: se o real já está na mesma carteira, fica o item do destino (nunca 23505). O item
+  -- legado sai pelo cascade do delete abaixo. Sem real, o item sai pelo cascade (como antes). created_at mantido.
   if exists (select 1 from incidentes where id = p_real_id) then
-    delete from carteira_itens a using carteira_itens b
-     where a.tipo = 'incidente' and a.incidente_id = p_legado_id
-       and b.tipo = 'incidente' and b.incidente_id = p_real_id and b.carteira_id = a.carteira_id;
-    update carteira_itens set incidente_id = p_real_id where tipo = 'incidente' and incidente_id = p_legado_id;
+    insert into carteira_itens (carteira_id, tipo, incidente_id, created_at)
+    select ci.carteira_id, 'incidente', p_real_id, ci.created_at
+      from carteira_itens ci
+     where ci.tipo = 'incidente' and ci.incidente_id = p_legado_id
+    on conflict do nothing;
   end if;
   delete from partes     where incidente_id = p_legado_id;
   delete from andamentos where incidente_id = p_legado_id;
@@ -274,7 +298,7 @@ begin
    where p.pronamespace = 'public'::regnamespace and p.proname like 'merge_legado%'
      and (position('perform public.assert_admin_or_crawler(); /* FOR-221 guard */' in p.prosrc) = 0
           or position('FOR-226' in p.prosrc) = 0
-          or position('update carteira_itens set' in p.prosrc) = 0);
+          or position('insert into carteira_itens' in p.prosrc) = 0);
   if v_txt is not null then raise exception 'FOR-226 check: guard FOR-221 ou bloco de carteira ausente em: %', v_txt; end if;
 
   select string_agg(a.oid::regprocedure::text, ', ') into v_txt

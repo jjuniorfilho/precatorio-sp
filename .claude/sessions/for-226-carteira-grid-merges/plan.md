@@ -63,8 +63,13 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
   - rollback com ACL nula volta ao default;
   - condição inócua removida do teste 3e4.
   Sandbox: 90 ✔.
-- **Para decisão do lead/produto (não alterado):** em `merge_legado_cumprimento_para_principal`, o "processo atual" é um processo real que vira cumprimento do principal. Com o item `tipo='processo'` repontado (§6), a carteira passa a mostrar todos os incidentes do principal, inclusive os de outros cumprimentos. Alternativa: converter o item em itens avulsos dos incidentes que estavam no processo atual. Isso conta no `max_itens`.
-- Conhecido, baixa probabilidade (não alterado): um `carteira_adicionar` do processo real na mesma carteira, concorrente entre o dedupe e o `update`, faz o merge falhar com 23505. O job do crawler é refeito. Alternativa: `insert ... on conflict do nothing` e deixar o cascade apagar os itens do legado.
+- **Decisões de 2026-11-29, aplicadas no SQL 4:**
+  - `merge_legado_cumprimento_para_principal` (decisão do humano): o item "processo inteiro" do processo atual vira itens avulsos dos incidentes que estavam nele, capturados antes do `update incidentes`. O item processo sai. Não vira "principal inteiro".
+    - A conversão ignora `max_itens` (decisão do lead): é ação do sistema e o merge do crawler não pode falhar por limite.
+  - Nos 4 merges (decisão do lead): `insert ... select ... on conflict do nothing` com o id real, e o cascade do delete remove os itens do legado.
+    - Nunca levanta 23505, nem em corrida com `carteira_adicionar`.
+    - O item novo herda o `created_at` do legado; se o destino já existia, fica a data dele.
+  - Sandbox: 107 ✔. Cobre a conversão em avulsos com `max_itens` estourado, o real já presente no destino nos 4 merges, uma corrida real entre 2 sessões (o merge espera a transação concorrente e termina sem erro) e o `created_at` preservado.
 - `_carteira_acesso` não aceita chamada interna sem JWT: com `p_carteira_id`, o SQL Editor ou o cron recebem `forbidden`. É coerente com as RPCs `carteira_*`.
 - Pre-PR, 2026-11-29:
   - master-docs-checker: alinhado. Os ajustes em relação ao §3/§6 da FOR-220 foram registrados no architecture.md.

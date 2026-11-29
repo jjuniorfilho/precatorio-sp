@@ -15,7 +15,7 @@ detalha só a fase 3. Ajustes de implementação em relação ao texto de lá (s
 | `buscar_processos_incidente` | 27 params; guard `assert_admin()` (FOR-221) | 28 params (`p_carteira_id uuid default null` no fim); guard `assert_admin_or_parceiro()` |
 | `contar_processos_incidente` | 25 params; guard `assert_admin()` | 26 params; guard `assert_admin_or_parceiro()` |
 | `partes_passivas_mais_comuns` / `_buscar` | `language sql`; guard `assert_admin()` | `language sql`; guard `assert_admin_or_parceiro()` |
-| 4 `merge_legado_*` | apagam o legado; itens de carteira cairiam por cascade | dedupe + `update carteira_itens` antes do `delete`; resto idêntico |
+| 4 `merge_legado_*` | apagam o legado; itens de carteira cairiam por cascade | copiam os itens para o real (`insert ... on conflict do nothing`) antes do `delete`; cumprimento→principal converte em avulsos; resto idêntico |
 | `for221_backup.classificacao` | classes admin/worker/fechada/helper | + classe `admin_ou_parceiro` (as 4 funções acima) + 2 helpers novos |
 | `for221_2_teste_pos_aplicacao.sql` | espera parceiro `forbidden` na grid; varre admin/worker | parceiro `ok` quando a classe nova existe; varre também `admin_ou_parceiro` |
 
@@ -87,24 +87,33 @@ ver context.md "Decisões").
 ## 4. Merges (SQL 4)
 
 `create or replace` com o texto vivo (guard `assert_admin_or_crawler` da FOR-221 mantido; mesma assinatura → ACL
-preservada). Antes do `delete` do legado:
+preservada). Bloco novo antes do `delete` do legado. Revisado em 2026-11-29 (decisões do humano e do lead):
 
 ```sql
--- processo (merge_legado_processo, _processo_para_cumprimento, _cumprimento_para_principal)
-delete from carteira_itens a using carteira_itens b
- where a.tipo = 'processo' and a.processo_id = <legado>
-   and b.tipo = 'processo' and b.processo_id = <real> and b.carteira_id = a.carteira_id;
-update carteira_itens set processo_id = <real> where tipo = 'processo' and processo_id = <legado>;
+-- merge_legado_processo (só se o real existir), merge_legado_processo_para_cumprimento
+insert into carteira_itens (carteira_id, tipo, processo_id, created_at)
+select ci.carteira_id, 'processo', <real>, ci.created_at
+  from carteira_itens ci where ci.tipo = 'processo' and ci.processo_id = <legado>
+on conflict do nothing;          -- o item legado sai pelo cascade do delete
+-- merge_legado_incidente (só se o real existir): o mesmo com incidente_id
 
--- incidente (merge_legado_incidente), só se o real existir
-if exists (select 1 from incidentes where id = p_real_id) then
-  delete ... (mesmo dedupe com incidente_id);
-  update carteira_itens set incidente_id = p_real_id where tipo = 'incidente' and incidente_id = p_legado_id;
-end if;
+-- merge_legado_cumprimento_para_principal: ANTES do update que move os incidentes
+insert into carteira_itens (carteira_id, tipo, incidente_id, created_at)
+select ci.carteira_id, 'incidente', i.id, ci.created_at
+  from carteira_itens ci join incidentes i on i.processo_id = <atual>
+ where ci.tipo = 'processo' and ci.processo_id = <atual>
+on conflict do nothing;
+delete from carteira_itens where tipo = 'processo' and processo_id = <atual>;
 ```
 
-Os merges de processo já movem `incidentes` para o real antes do `delete`; os itens `tipo='incidente'` não são
-afetados (o incidente continua existindo).
+- **Sem 23505**: `insert ... on conflict do nothing` em vez de "dedupe + update". Se `carteira_adicionar` inserir o
+  real na mesma carteira em paralelo, o insert do merge espera e não faz nada; o merge do crawler não falha.
+- **`created_at`**: o item novo herda a data do item legado ("na carteira desde"); se o destino já existia, fica a dele.
+- **Cumprimento → principal** (decisão do humano, 2026-11-29): o processo atual é real e vira cumprimento do
+  principal. O item "processo inteiro" vira itens avulsos dos incidentes que estavam nele, e não "principal inteiro",
+  que traria incidentes de outros cumprimentos. **Limite** (decisão do lead): é ação do sistema e ignora `max_itens`.
+- Os merges de processo movem `incidentes` para o real antes do `delete`. Os itens `tipo='incidente'` desses incidentes
+  não são afetados, porque o incidente continua existindo.
 
 ## 5. Segurança operacional do apply
 
