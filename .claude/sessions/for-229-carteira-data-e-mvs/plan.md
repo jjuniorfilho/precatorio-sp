@@ -63,6 +63,7 @@ com os arquivos das fases 1 e 2.
   SQL 2 passou a tratar todas as sequências de `public` (hoje só as 3 djen_*). Catálogo de produção conferido:
   nenhum leitor invoker, view dependente ou cron fora de postgres.
 
-## FASE 4 — Gate, revisão, PR [Em Progresso ⏰]
+## FASE 4 — Gate, revisão, PR [Completada ✅]
+PR: https://github.com/jjuniorfilho/precatorio-sp/pull/64
 - `fleet-gate.sh`, code-reviewer (1 subagente por vez), pre-pr, PR com base `main`, ordem de aplicação e a linha do
   frontend (`src/lib/api/processos.ts:144`).
