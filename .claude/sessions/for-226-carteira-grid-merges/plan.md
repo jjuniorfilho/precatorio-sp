@@ -31,7 +31,7 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
 ## FASE 4 — Sandbox + teste pós-aplicação [Completada ✅]
 
 ### `sql/sandbox/for226_validate_local.sh` (porta 54364) [Completada ✅]
-- Schema com as colunas usadas por `_where`/buscar/merges; papéis e default ACL como prod; helpers da FOR-221 (texto do `for221_1`, seção 1); SQL 1+2 da FOR-222; definições vivas; classificação mínima.
+- Schema com as colunas usadas por `_where`/buscar/merges; papéis e default ACL como prod; definições vivas; `for221_1` real (modo sandbox: helpers, classificação, ACL); SQL 1+2 da FOR-222 reais.
 - Conferir `md5(prosrc)` carregado = prod.
 - Cópias instrumentadas `sb.buscar_old/new`, `sb.contar_old/new` (guardam `v_sql` em GUC) → mesmo texto e mesmo resultado em N combinações de filtro.
 - Cenários: carteira (avulsos ∪ processo, incidente novo, sem duplicata, filtros, vazia), papéis, merges, `for221_2` passando antes e depois, idempotência, rollback extraído do cabeçalho (defs voltam exatas).
