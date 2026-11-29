@@ -174,12 +174,18 @@ Regra obrigatória em [critical-rules.md §1b](./critical-rules.md). Helpers (to
 
 | Helper | Verdadeiro quando | EXECUTE | Uso |
 |---|---|---|---|
-| `public.is_admin()` | `app_metadata.role = 'admin'` **ou** JWT `role = 'service_role'` | authenticated, service_role | RLS e RPC `SECURITY INVOKER` |
-| `public.is_admin_or_crawler()` | `is_admin()` **ou** `app_metadata.role = 'crawler'` | authenticated, service_role | idem |
+| `public.is_admin()` | `app_metadata.role = 'admin'` com conta ativa **ou** JWT `role = 'service_role'` | authenticated, service_role | RLS e RPC `SECURITY INVOKER` |
+| `public.is_admin_or_crawler()` | `is_admin()` **ou** `app_metadata.role = 'crawler'` com conta ativa | authenticated, service_role | idem |
+| `public.is_parceiro()` / `is_admin_or_parceiro()` | `app_metadata.role = 'parceiro'` com conta ativa (/ ou `is_admin()`) | authenticated, service_role | guard das `carteira_*` e da grid |
+| `public._conta_desativada()` | `auth.users.banned_until > now()` para o `auth.uid()` (lookup por PK; sem `sub` → false) | service_role | só dentro dos helpers acima (FOR-232) |
 | `public.is_internal_call()` | sem JWT (pg_cron, SQL Editor, conexão direta) **ou** dentro de trigger | service_role | só dentro dos `assert_*` — **NÃO usar em RLS** |
 | `public.assert_admin()` / `assert_admin_or_crawler()` | falha com `raise 'forbidden'` (`42501`) se não for o papel nem chamada interna | service_role | guard de RPC |
 
 - Em policy, prefira `(select public.is_admin())` — o subselect vira initplan (avaliado 1x por query, não por linha).
+  Desde a FOR-232 o helper faz 1 lookup por PK em `auth.users` (só quando o claim daria acesso): com o initplan é 1x
+  por tabela/cláusula por statement; **sem** o `(select …)` viraria por linha — nunca escreva a policy sem ele.
+- "Conta ativa" = `banned_until` nulo ou no passado. O ban do Supabase Auth corta login/refresh; os helpers cortam o
+  JWT já emitido no request seguinte (FOR-232). Chamada interna (cron, SQL Editor) e `service_role` não são afetadas.
 - **Guard na 1ª linha** de toda RPC que um login chama. Como `authenticated` não executa os `assert_*`, a RPC com
   guard **tem** de ser `SECURITY DEFINER` + `set search_path = public`:
   ```sql

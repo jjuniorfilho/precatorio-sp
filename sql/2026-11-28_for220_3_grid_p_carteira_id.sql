@@ -503,7 +503,11 @@ begin
           or not has_function_privilege('service_role', p.oid, 'execute'));
   if v_txt is not null then raise exception 'FOR-226 check: helper executável por anon/authenticated: %', v_txt; end if;
 
-  if (select count(*) from for221_backup.classificacao where classe = 'admin_ou_parceiro') <> 4 then
+  -- só as 4 desta migration: a FOR-233 soma carteira_obter/carteira_marcas_de à classe (reaplicação segue ok)
+  if (select count(*) from for221_backup.classificacao
+       where classe = 'admin_ou_parceiro'
+         and nome in ('buscar_processos_incidente', 'contar_processos_incidente',
+                      'partes_passivas_mais_comuns', 'partes_passivas_buscar')) <> 4 then
     raise exception 'FOR-226 check: classificação admin_ou_parceiro não tem as 4 funções';
   end if;
 

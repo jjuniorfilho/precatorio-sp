@@ -53,35 +53,45 @@ do SQL 2 / SQL 1, respectivamente. (Sem o SQL 1, desativar funciona, mas com jan
 
 Rollback: bloco ROLLBACK-BEGIN/END no cabeçalho de cada SQL (SQL 2 antes do SQL 1).
 
-## FASE 1 — SQL A: desativação imediata [Não Iniciada ⏳]
+## FASE 1 — SQL A: desativação imediata [Completada ✅]
 
-### Capturar md5 dos helpers vivos [Não Iniciada ⏳]
+### Capturar md5 dos helpers vivos [Completada ✅]
 Aplicar FOR-221/FOR-222 reais no sandbox e registrar `md5(prosrc)` de `is_admin`, `is_admin_or_crawler`, `is_parceiro`.
 
-### Escrever o SQL A [Não Iniciada ⏳]
+### Escrever o SQL A [Completada ✅]
 Pré-requisitos, drift, backup `for221_backup.for232_funcoes`, `_conta_desativada()`, 3 helpers, classificação,
 auto-checagem, ROLLBACK no cabeçalho.
 
-## FASE 2 — SQL B: carteira_obter + carteira_marcas_de [Não Iniciada ⏳]
+## FASE 2 — SQL B: carteira_obter + carteira_marcas_de [Completada ✅]
 (pode ser escrita em paralelo à fase 1; aplicação depois dela)
 
-### Escrever o SQL B [Não Iniciada ⏳]
+### Escrever o SQL B [Completada ✅]
 Funções, grants, classificação `admin_ou_parceiro`, notify pgrst, auto-checagem, ROLLBACK.
 
-### Ajustar auto-checagem do for220_3 [Não Iniciada ⏳]
+### Ajustar auto-checagem do for220_3 [Completada ✅]
 Contar só as 4 funções dele em `admin_ou_parceiro`.
 
-## FASE 3 — Teste pós-aplicação [Não Iniciada ⏳]
+## FASE 3 — Teste pós-aplicação [Completada ✅]
 (depende de 1 e 2)
 Um DO; catálogo; ativos; desativado simulado em sub-bloco desfeito; varredura de guard; 13 tabelas por ctid;
 EXPLAIN InitPlan; FOR-233 contra carteira real.
 
-## FASE 4 — Sandbox [Não Iniciada ⏳]
+## FASE 4 — Sandbox [Completada ✅]
 (depende de 1–3)
 Cadeia real FOR-221 → 225 → 222 → 226 → 229 → A/B; baselines; drift; idempotência; casos funcionais; InitPlan +
 pg_stat_user_functions; testes FOR-221/225/novo; controle negativo; rollback; reaplicação.
 
-## FASE 5 — Docs [Não Iniciada ⏳]
+## FASE 5 — Docs [Completada ✅]
 critical-rules.md (exceção CPF/CNPJ do parceiro; desativação imediata) e backend-conventions.md (helpers).
 
-## FASE 6 — pre-pr + PR [Não Iniciada ⏳]
+### Comentários (fases 1–5)
+- md5 vivos dos helpers = texto dos arquivos FOR-221/FOR-222 aplicados (is_admin 854eed82…, is_admin_or_crawler
+  aa4f3e78…, is_parceiro 9453e27a…). Se prod divergir, o SQL 1 aborta sem mudar nada → capturar a definição viva.
+- Custo medido no sandbox (pg_stat_get_xact_function_calls, 2003 linhas): 1 chamada do helper + 1 lookup por
+  tabela/cláusula por statement (SELECT de 1 tabela = 1; join de 2 tabelas = 2; UPDATE = 2, USING + WITH CHECK).
+- Teste pós-aplicação: insert de usuário fictício em auth.users; se recusado (trigger/privilégio), update de
+  banned_until de um usuário existente não-crawler — os dois desfeitos. Se ambos falharem, o teste reporta falha.
+- for220_3 (FOR-226): auto-checagem passou a contar só as 4 funções dela (senão a reaplicação abortaria depois do SQL 2).
+- Sandbox: 81 ✔ / 0 ✘; teste novo 238 ok; for221_2 27 ok; for225 84 ok; controles negativos acusam helper antigo e policy sem (select …).
+
+## FASE 6 — pre-pr + PR [Em Progresso ⏰]
