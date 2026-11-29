@@ -160,7 +160,7 @@ begin
     from pg_proc p
    where p.pronamespace = 'public'::regnamespace and pg_get_userbyid(p.proowner) = 'postgres' and p.prokind = 'f'
      and has_function_privilege('authenticated', p.oid, 'execute');
-  v_rep := v_rep || format(E'\n·  catálogo: %s funções executáveis por authenticated (esperado 56 em prod: 54 com guard + is_admin + is_admin_or_crawler)', v_n);
+  v_rep := v_rep || format(E'\n·  catálogo: %s funções executáveis por authenticated (informativo; em 2026-11-28 eram 56: 54 com guard + is_admin + is_admin_or_crawler; a FOR-222 somou as RPCs carteira_* e os helpers de parceiro, a FOR-229 somou resumo_descobertas_mv)', v_n);
 
   if to_regclass('cron.job_run_details') is not null then
     execute $q$select count(*) from cron.job_run_details
