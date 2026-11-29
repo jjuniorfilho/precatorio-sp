@@ -14,6 +14,17 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
   acesso, fazer `signOut()` e mandar para `/admin/login`.
 - Reativar (`ban_duration: "none"` → `banned_until` nulo) restaura o acesso no próximo request.
 - Chamadas sem JWT (pg_cron, SQL Editor) e `service_role` (server functions) não são afetadas.
+- **Obrigatório no PR de frontend da FOR-232 (achado do pre-pr):** as server functions que validam só o claim
+  (`ensureAdmin` em `src/lib/admin-usuarios.functions.ts`, `consulta-oab.functions.ts`, `blog-queue.functions.ts`;
+  `getClaims` em `src/integrations/supabase/auth-middleware.ts`) e depois agem como `service_role` NÃO são cortadas por
+  este SQL. Um admin recém-desativado poderia, até o JWT expirar, chamar `/admin/usuarios` (inclusive reativar a si
+  mesmo). Correção: em `ensureAdmin`, conferir também o ban do `sub` (`supabaseAdmin.auth.admin.getUserById(sub)` →
+  `banned_until`) ou chamar `rpc('is_admin')` com o JWT do próprio usuário.
+- **Follow-up (issue nova sugerida):** policies antigas que comparam `auth.jwt() -> 'app_metadata' ->> 'role'` direto
+  (migrations do frontend: `blog_post_queue`, `blog_posts`, `comunicacoes_agendadas`, `lead_precatorios`,
+  `precatorios_pagamentos`, …) ignoram o ban até o JWT expirar. Conferir em prod com
+  `select tablename, policyname, qual from pg_policies where qual like '%app_metadata%'` e migrar para
+  `(select public.is_admin())`.
 
 ### `carteira_obter(p_carteira_id uuid)` (FOR-233) — NOVA
 - Retorno: `TABLE(id uuid, owner_id uuid, nome text, qtd_itens bigint, qtd_incidentes bigint, created_at timestamptz, updated_at timestamptz)`
@@ -93,5 +104,14 @@ critical-rules.md (exceção CPF/CNPJ do parceiro; desativação imediata) e bac
   banned_until de um usuário existente não-crawler — os dois desfeitos. Se ambos falharem, o teste reporta falha.
 - for220_3 (FOR-226): auto-checagem passou a contar só as 4 funções dela (senão a reaplicação abortaria depois do SQL 2).
 - Sandbox: 81 ✔ / 0 ✘; teste novo 238 ok; for221_2 27 ok; for225 84 ok; controles negativos acusam helper antigo e policy sem (select …).
+
+### Pre-PR (2026-11-29)
+- master-docs-checker: alinhado; nits corrigidos (papel parceiro em §1b, referência às exceções, classes em
+  backend-conventions). Sem ADR formal para a exceção LGPD (registrada em critical-rules, como a FOR-172/173).
+- code-reviewer: sem defeito bloqueante. Corrigido: fallback do teste escolhe usuário não-admin/não-crawler em ordem
+  fixa e lista triggers de auth.users no relatório; nota do rollback. Lacunas de escopo (frontend ensureAdmin e
+  policies antigas por claim) registradas acima e no critical-rules §1b.
+- Nome dos arquivos com prefixo for232_233 (pedido do lead), um arquivo por issue (1 = FOR-232, 2 = FOR-233).
+- Sandbox depois dos ajustes: 81 ✔ / 0 ✘.
 
 ## FASE 6 — pre-pr + PR [Em Progresso ⏰]

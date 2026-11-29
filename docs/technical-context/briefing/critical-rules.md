@@ -7,7 +7,7 @@
 ## 🔴 Regras Não-Negociáveis
 
 ### 1. Multi-tenancy / Segurança de dados
-- **NUNCA** expor CPF completo — sempre mascarar (`123.***.***-00`) *(exceções aprovadas, e só elas: o painel do operador admin autenticado no lead avulso e o perfil `parceiro` na grid Processo × Incidente e nas carteiras — ver "Exceções aprovadas" abaixo)*
+- **NUNCA** expor CPF completo — sempre mascarar (`123.***.***-00`) *(exceções aprovadas, e só elas: o painel do operador admin autenticado no lead avulso e o perfil `parceiro` na grid Processo × Incidente e nas carteiras — ver "Exceções aprovadas" e "Exceção aprovada (FOR-220)" abaixo)*
 - **NUNCA** expor dados de um lead para outro usuário
 - **SEMPRE** usar RLS (Row Level Security) no Supabase para proteger tabelas de leads
 - Policy de tabela **nunca** `USING (true)` para `authenticated` (qualquer login, inclusive parceiro); usar `public.is_admin()`/`public.is_admin_or_crawler()` como `(select public.is_admin_or_crawler())` (FOR-225)
@@ -21,8 +21,8 @@
   sql `select public.assert_admin();` como 1ª instrução. A RPC com esse guard tem de ser `SECURITY DEFINER` com
   `set search_path = public` (os `assert_*` não são executáveis por `authenticated`); em RPC `SECURITY INVOKER` use
   `if not public.is_admin() then raise exception 'forbidden' using errcode = '42501'; end if;` (`is_admin()`/
-  `is_admin_or_crawler()` são executáveis por `authenticated`). Papéis vêm de `app_metadata.role` (`admin`, `crawler`;
-  `service_role` conta como admin). Função só de cron/trigger/interna: `revoke execute ... from authenticated`.
+  `is_admin_or_crawler()` são executáveis por `authenticated`). Papéis vêm de `app_metadata.role` (`admin`, `crawler`,
+  `parceiro`; `service_role` conta como admin). Função só de cron/trigger/interna: `revoke execute ... from authenticated`.
 - **Ao recriar (`CREATE OR REPLACE`) qualquer uma das 54 RPCs com guard a partir de um arquivo antigo de `sql/`,
   inclua a linha do guard** — o `CREATE OR REPLACE` mantém o grant de `authenticated` e o guard some em silêncio.
   Guard de RPC de carteira (admin ou parceiro): `public._carteira_guard()` / `public.assert_admin_or_parceiro()`
@@ -34,6 +34,10 @@
   claim do JWT. `is_admin_or_parceiro()`, os `assert_*` e `_carteira_guard()` herdam. Não reimplemente papel lendo
   só `auth.jwt() -> 'app_metadata'` em policy/RPC nova: use os helpers, senão a desativação vira janela de até ~1 h
   (validade do JWT). Desativar = ban do Supabase Auth (`ban_duration`); dados do usuário ficam guardados.
+  **Fora do corte imediato (janela de até ~1 h, pendente):** (a) server functions do frontend que checam só o claim
+  (`ensureAdmin` em `src/lib/*.functions.ts`) e depois agem como `service_role` — precisam conferir `banned_until`
+  do `sub`; (b) policies antigas que comparam `auth.jwt() -> 'app_metadata' ->> 'role'` direto (tabelas do blog,
+  `comunicacoes_agendadas`, `lead_precatorios`, `precatorios_pagamentos`, …) — migrar para `(select public.is_admin())`.
 
 ### 1c. MV, view e tabela sem RLS em `public` (FOR-229)
 - Toda MV, tabela sem RLS ou view sem `security_invoker` criada em `public` leva na mesma migration
@@ -128,6 +132,7 @@ vê e **exporta** o CPF/CNPJ completo do titular na grid Processo × Incidente e
   o parceiro não abre o detalhe do processo nem o resto do /admin (bloqueio no servidor: guards da §1b e RLS da
   FOR-225); vê só as carteiras dele (`carteira_*`: dono ou admin).
 - Conta de parceiro desativada perde o acesso no próximo request (§1b, FOR-232).
+
 ---
 
 ## ✅ Checklist antes de implementar qualquer endpoint

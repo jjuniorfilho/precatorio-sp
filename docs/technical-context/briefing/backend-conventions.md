@@ -199,7 +199,7 @@ Regra obrigatória em [critical-rules.md §1b](./critical-rules.md). Helpers (to
 - Função só de cron/trigger/interna: `revoke execute ... from authenticated` (trigger não exige EXECUTE de quem dispara).
 - Default privileges do role `postgres`: função nova nasce **sem** `PUBLIC`/`anon`, mas **com** `authenticated` — por
   isso o guard é obrigatório em RPC nova.
-- Schema `for221_backup` (backup de definição/ACL + `classificacao` das RPCs `admin`/`worker`) não é exposto pelo PostgREST.
+- Schema `for221_backup` (backup de definição/ACL + `classificacao` das RPCs `admin`/`worker`/`admin_ou_parceiro`) não é exposto pelo PostgREST.
 - Conferência (varre todas as RPCs com guard e acusa guard ausente):
   [`sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`](../../../sql/2026-11-28_for221_2_teste_pos_aplicacao.sql).
 

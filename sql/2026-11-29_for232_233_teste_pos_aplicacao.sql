@@ -187,9 +187,11 @@ begin
       values (k_fake, '__for232_teste__@invalid.local', now() + interval '1 hour');
       v_uid := k_fake; v_modo := 'usuário fictício inserido em auth.users';
     exception when others then
+      -- de preferência um login sem papel ou parceiro (nunca crawler; admin só se não houver outro), ordem fixa
       select u.id into v_uid from auth.users u
        where coalesce(u.raw_app_meta_data ->> 'role', '') <> 'crawler'
          and (u.banned_until is null or u.banned_until <= now())
+       order by (coalesce(u.raw_app_meta_data ->> 'role', '') = 'admin'), u.id
        limit 1;
       if v_uid is not null then
         update auth.users set banned_until = now() + interval '1 hour' where id = v_uid;
@@ -201,7 +203,9 @@ begin
       v_rep := v_rep || E'\n✘  não foi possível simular conta desativada (insert e update em auth.users falharam)';
       raise exception using errcode = 'P0001', message = '__for232_volta__';
     end if;
-    v_rep := v_rep || format(E'\n·  simulação: %s', v_modo);
+    v_rep := v_rep || format(E'\n·  simulação: %s; triggers de usuário em auth.users: %s', v_modo,
+      coalesce((select string_agg(tgname, ', ') from pg_trigger
+                 where tgrelid = 'auth.users'::regclass and not tgisinternal), 'nenhum'));
 
     k_adm   := format('{"sub":"%s","role":"authenticated","app_metadata":{"role":"admin"}}', v_uid);
     k_crawl := format('{"sub":"%s","role":"authenticated","app_metadata":{"role":"crawler"}}', v_uid);

@@ -31,7 +31,7 @@
 -- Teste pós-aplicação: sql/2026-11-29_for232_233_teste_pos_aplicacao.sql.
 -- Validação local: sql/sandbox/for232_233_validate_local.sh.
 --
--- ROLLBACK. Copie as linhas entre os marcadores sem o prefixo "-- " (o do SQL 2 antes, se ele foi aplicado):
+-- ROLLBACK. Copie as linhas entre os marcadores sem o prefixo "-- " (independente do rollback do SQL 2):
 -- ROLLBACK-BEGIN
 -- begin;
 -- set local role postgres;
