@@ -17,8 +17,8 @@ Se você está trabalhando nesta feature, certifique-se de atualizar este arquiv
 - **Obrigatório no PR de frontend da FOR-232 (achado do pre-pr):** as server functions que validam só o claim
   (`ensureAdmin` em `src/lib/admin-usuarios.functions.ts`, `consulta-oab.functions.ts`, `blog-queue.functions.ts`;
   `getClaims` em `src/integrations/supabase/auth-middleware.ts`) e depois agem como `service_role` NÃO são cortadas por
-  este SQL. Um admin recém-desativado poderia, até o JWT expirar, chamar `/admin/usuarios` (inclusive reativar a si
-  mesmo). Correção: em `ensureAdmin`, conferir também o ban do `sub` (`supabaseAdmin.auth.admin.getUserById(sub)` →
+  este SQL. Nelas a desativação só vale quando o JWT expira.
+  Correção: em `ensureAdmin`, conferir também o ban do `sub` (`supabaseAdmin.auth.admin.getUserById(sub)` →
   `banned_until`) ou chamar `rpc('is_admin')` com o JWT do próprio usuário.
 - **Follow-up (issue nova sugerida):** policies antigas que comparam `auth.jwt() -> 'app_metadata' ->> 'role'` direto
   (migrations do frontend: `blog_post_queue`, `blog_posts`, `comunicacoes_agendadas`, `lead_precatorios`,
