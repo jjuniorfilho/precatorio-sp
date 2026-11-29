@@ -28,6 +28,14 @@
   Lista: `for221_backup.classificacao` (classe `admin`/`worker`). Conferência: `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`
   (varre todas e acusa guard ausente).
 
+### 1c. MV, view e tabela sem RLS em `public` (FOR-229)
+- MV não tem RLS, e o default do schema dá ALL para `anon`/`authenticated` em objeto novo. Toda MV, tabela sem RLS
+  ou view sem `security_invoker` criada em `public` leva na mesma migration
+  `revoke all on <objeto> from anon, authenticated;` (crons e RPCs `security definer` leem como dono).
+- O /admin lê esses objetos por RPC `security definer` com guard (ex.: `resumo_descobertas_mv()`), nunca por
+  `.from("mv_...")`. Ao recriar uma MV (`drop` + `create`), refaça o `revoke`.
+- Conferência: `sql/2026-11-29_for229_teste_pos_aplicacao.sql` (acusa qualquer uma legível por `anon`/`authenticated`).
+
 ### 2. Busca tolerante a formato
 - **SEMPRE** normalizar input antes de buscar: remover `.`, `-`, `/`, espaços
 - Aceitar processo com e sem pontuação: `0122089-09.2025.8.26.0500` = `01220890920258260500`

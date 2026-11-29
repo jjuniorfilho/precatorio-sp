@@ -69,8 +69,8 @@ begin
     raise exception 'FOR-229: schema for221_backup não existe (FOR-221 não aplicada).' using errcode = 'P0001';
   end if;
   for r in select * from (values
-      ('public.carteira_marcas(uuid[])',          'a356d8b3d55440550a171fe8248533e3', '__MD5_MARCAS_NOVO__'),
-      ('public.carteira_mover_item(uuid,uuid)',   'da94d2214586189380c937a2a84c637d', '__MD5_MOVER_NOVO__')
+      ('public.carteira_marcas(uuid[])',          'a356d8b3d55440550a171fe8248533e3', '9f30f3a996a0b2cca1fd3d55eec94faa'),
+      ('public.carteira_mover_item(uuid,uuid)',   'da94d2214586189380c937a2a84c637d', '329fb17b5edffeeac96f5b2d8cf64841')
     ) as t(fn, md5_vivo, md5_novo)
   loop
     v_fn := to_regprocedure(r.fn);

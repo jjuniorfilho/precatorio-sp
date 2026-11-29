@@ -71,7 +71,7 @@ begin
       using errcode = 'P0001';
   end if;
   if to_regprocedure('public.resumo_descobertas_mv()') is not null
-     and position('FOR-229' in (select prosrc from pg_proc where oid = 'public.resumo_descobertas_mv()'::regprocedure)) = 0 then
+     and position('FOR-229' in (select prosrc from pg_proc where oid = to_regprocedure('public.resumo_descobertas_mv()'))) = 0 then
     raise exception 'FOR-229: já existe uma public.resumo_descobertas_mv() que não é desta issue. Reveja antes de aplicar; nada foi alterado.'
       using errcode = 'P0001';
   end if;
