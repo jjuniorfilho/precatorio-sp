@@ -43,7 +43,7 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
 - Gerar no sandbox o texto das queries (definição viva) para: sem filtro; `fase='oc'`; ofício desde 2026-11-01; carteira com 3 uuids.
 - `EXPLAIN` (sem ANALYZE) via MCP. Carteira tem de usar `incidentes_pkey`.
 
-## FASE 6 — Revisão e PR [Em Progresso ⏰]
+## FASE 6 — Revisão e PR [Completada ✅]
 - fleet-gate + code-reviewer (1 subagente por vez), pre-pr, PR para `main`. Descrição neutra (repo público).
 
 ### Comentários:
@@ -76,3 +76,4 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
     - merge repetido = no-op.
   - Teste 3e4: confere no catálogo dono/RLS de `carteiras`/`carteira_itens` e escolhe a carteira com mais itens.
   - Em prod, 2026-11-29: `postgres` é dono das tabelas e das funções, com `rolbypassrls`; nenhuma tabela tem FORCE RLS.
+- PR aberto: https://github.com/jjuniorfilho/precatorio-sp/pull/63 (base main). SQL não aplicado.
