@@ -129,9 +129,8 @@ relatório ao lead; o repo é público).
 1. A tela da carteira (fase 7 da FOR-220) mostra "Na carteira desde" (decisão de 2026-11-29 no topo da FASE 6 do
    `for-220-modulo-carteira/plan.md`). A data é `carteira_itens.created_at`, que já existe, mas `carteira_marcas`
    não a devolve e `carteira_mover_item` mantém a data da carteira de origem.
-2. O parceiro é um login `authenticated`. Tudo de `public` que não passa por RLS (MV, tabela sem RLS, sequência) e
-   ainda tem privilégio para `authenticated` fica ao alcance dele pela REST. Antes do primeiro parceiro, isso fica
-   restrito ao admin (via RPC com guard) ou a ninguém (só `service_role`/`postgres`).
+2. Com o papel parceiro, "login" deixa de significar "admin". O que em `public` não passa por RLS (MV, tabela sem
+   RLS, sequência) passa a ser lido só pelo admin (via RPC com guard) ou só por `service_role`/`postgres`.
 
 ### Meta
 **A. Data "na carteira desde"** (`sql/2026-11-29_for229_1_carteira_data.sql`)
@@ -150,7 +149,7 @@ relatório ao lead; o repo é público).
   `resumo_descobertas_mv()` com `assert_admin()` (classe `admin`) no arquivo 2; o revoke da leitura direta fica no
   arquivo 2b, aplicado depois que o frontend trocar a chamada.
 - Sequências `djen_*_id_seq`: o worker pode inserir como `authenticated` (login crawler), então `USAGE` fica;
-  saem `UPDATE` (setval) de `authenticated` e tudo de `anon`.
+  `authenticated` fica só com `USAGE`/`SELECT`; `anon` sem nada.
 
 **C. Testes**: `sql/2026-11-29_for229_teste_pos_aplicacao.sql` (DO que termina em RAISE EXCEPTION) e
 `sql/sandbox/for229_validate_local.sh` (porta 54365).
@@ -160,11 +159,11 @@ Sandbox local com os arquivos reais da FOR-221 (modo sandbox), FOR-222 SQL 1 e 2
 conferido contra produção. Produção: só leitura de catálogo. O SQL não é aplicado por agente.
 
 ### Dependências
-FOR-221, FOR-222, FOR-225, FOR-226 e o hotfix de anon já aplicados. Frontend: troca de
+FOR-221, FOR-222, FOR-225 e FOR-226 já aplicados. Frontend: troca de
 `.from("mv_resumo_descobertas")` por `.rpc("resumo_descobertas_mv")` (fora deste repo) antes do 2b. A fase 7 da
 FOR-220 consome `adicionado_em`.
 
 ### Limitações
-- Não altera default privileges do schema (decisão arquitetural; fora do escopo). O teste pós-aplicação passa a
-  acusar qualquer MV/tabela sem RLS legível por `anon`/`authenticated`, para pegar regressão.
+- Não altera a configuração de privilégios padrão do schema (decisão arquitetural; fora do escopo). Regra nova na
+  critical-rules (§1c) e o teste pós-aplicação conferem MVs/tabelas sem RLS em `public`.
 - Ao mover, o item perde a data original (decisão de produto de 2026-11-29: "desde quando está NESTA carteira").

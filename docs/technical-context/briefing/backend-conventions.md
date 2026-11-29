@@ -197,6 +197,15 @@ Regra obrigatória em [critical-rules.md §1b](./critical-rules.md). Helpers (to
 - Conferência (varre todas as RPCs com guard e acusa guard ausente):
   [`sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`](../../../sql/2026-11-28_for221_2_teste_pos_aplicacao.sql).
 
+### MVs, tabelas sem RLS e sequências (FOR-229)
+
+Regra em [critical-rules.md §1c](./critical-rules.md). Na mesma migration que cria o objeto em `public`:
+`revoke all on <mv|tabela> from anon, authenticated;` e, em sequência, `revoke all ... from anon` + só
+`usage, select` para `authenticated` quando um login insere na tabela. O /admin lê por RPC `security definer` com guard
+(modelo: `public.resumo_descobertas_mv()` em
+[`sql/2026-11-29_for229_2_fecha_leitura_nao_admin.sql`](../../../sql/2026-11-29_for229_2_fecha_leitura_nao_admin.sql)).
+Conferência: [`sql/2026-11-29_for229_teste_pos_aplicacao.sql`](../../../sql/2026-11-29_for229_teste_pos_aplicacao.sql).
+
 ---
 
 ## Nomenclatura

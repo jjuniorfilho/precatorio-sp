@@ -6,7 +6,7 @@
 |---|---|---|
 | `carteira_marcas` | `(incidente_id, carteira_id, nome, tipo)`; `union all` pode dar 2 linhas por incidente × carteira (avulso + processo) | `(incidente_id, carteira_id, nome, tipo, adicionado_em)`; 1 linha por incidente × carteira, data mais antiga |
 | `carteira_mover_item` "movido" | item leva o `created_at` da origem | `created_at = now()` (data de entrada NESTA carteira) |
-| MVs e tabelas de estado sem RLS | `authenticated` (qualquer login) lê pela REST | só `postgres`/`service_role` (crons e RPCs `security definer` seguem lendo como dono) |
+| MVs e tabelas de estado sem RLS | grants herdados da criação | leitura só pelo dono (`postgres`: crons e RPCs `security definer`) e `service_role` |
 | resumo de descobertas no /admin | `.from("mv_resumo_descobertas")` | `.rpc("resumo_descobertas_mv")` com `assert_admin()` |
 
 ```mermaid
@@ -16,7 +16,7 @@ flowchart LR
   end
   subgraph Arquivo2[for229_2 fecha leitura]
     R1[revoke MVs/estado sem leitor direto] --- RPC[resumo_descobertas_mv + guard + classificacao admin]
-    R1 --- SEQ[sequências: sem anon, sem setval p/ authenticated]
+    R1 --- SEQ[sequências: authenticated só USAGE/SELECT]
   end
   subgraph Arquivo2b[for229_2b depois do frontend]
     R2[revoke select mv_resumo_descobertas de authenticated]
@@ -54,8 +54,8 @@ movidos depois da aplicação, e a semântica nova é a decidida).
 
 ## 3. Parte B — inventário e ações
 
-Inventário de catálogo em produção (2026-11-29, só leitura): objetos de `public` com algum privilégio para
-`authenticated`, fora as tabelas com RLS + policy só admin/crawler (FOR-225) ou com RLS e nenhuma policy.
+Objetos tratados (levantados no catálogo em 2026-11-29, só leitura): MVs, tabelas sem RLS, views e sequências de
+`public`; tabelas com RLS + policy só admin/crawler (FOR-225) ou com RLS e nenhuma policy ficam fora.
 
 | Objeto | Tipo | RLS | Quem lê direto | Ação |
 |---|---|---|---|---|
@@ -64,11 +64,11 @@ Inventário de catálogo em produção (2026-11-29, só leitura): objetos de `pu
 | `mv_resumo_descobertas` | MV | n/a | **/admin**: `frontend src/lib/api/processos.ts:144` (`fetchResumoDescobertas`, usado em `src/routes/admin.processos.tsx:268`) | arquivo 2: RPC `resumo_descobertas_mv()` + revoke dos privilégios que não são SELECT; arquivo 2b: `revoke select from authenticated` |
 | `backfill_numero_depre_estado` | tabela sem RLS | não | ninguém autenticado (cron 17 `backfill_numero_depre_tick` como postgres) | arquivo 2: `revoke all from anon, authenticated` |
 | `backfill_valor_depre_estado` | tabela sem RLS | não | ninguém autenticado (`backfill_valor_depre_tick` `security definer`, sem EXECUTE para authenticated) | arquivo 2: `revoke all from anon, authenticated` |
-| `djen_advogados_id_seq`, `djen_depre_id_seq`, `djen_link_diag_id_seq` | sequência | n/a | worker pode inserir nas tabelas como `authenticated` (login crawler, "Opção B" em `worker-crawler/src/supabase.ts`) → precisa `USAGE` (nextval do default) | arquivo 2: `revoke all from anon`; `revoke update from authenticated` (setval); mantém `select, usage` |
+| `djen_advogados_id_seq`, `djen_depre_id_seq`, `djen_link_diag_id_seq` | sequência | n/a | worker pode inserir nas tabelas como `authenticated` (login crawler, "Opção B" em `worker-crawler/src/supabase.ts`) → precisa `USAGE` (nextval do default) | arquivo 2: `revoke all from anon`; `revoke update from authenticated`; mantém `select, usage` |
 | `precatorios_publico` | view `security_invoker=true` | herda de `precatorios` (policy só admin) | frontend/edge (service_role ou admin) | nada (já protegida pela RLS da base) |
 | `mv_partes_passivas_mais_comuns` | MV | n/a | já sem privilégio para anon/authenticated | nada (o teste confere) |
 
-Não há outras views/MVs/tabelas sem RLS em `public` com privilégio para `authenticated`. Tabelas com RLS ligado e
+Não há outras views/MVs/tabelas sem RLS em `public` a tratar. Tabelas com RLS ligado e
 policy só admin/crawler (FOR-225) ou sem policy ficam como estão.
 
 **RPC nova** `public.resumo_descobertas_mv() returns table(periodo text, dimensao text, chave text, n bigint)`:
@@ -83,9 +83,9 @@ drift 4.1 da FOR-221 (função de public fora da classificação) continua limpo
 /admin/processos vazio (o código atual engole o erro e devolve zeros). Ordem: arquivo 2 → deploy do frontend com
 `.rpc` → arquivo 2b. O 2b aborta se a RPC não existir.
 
-**Default privileges:** o schema `public` ainda dá ALL para `anon`/`authenticated` em tabela/MV/sequência nova
-criada por `postgres`. Mudar isso é decisão arquitetural (afeta toda migration do Lovable) e fica fora daqui. Em vez
-disso o teste pós-aplicação acusa qualquer MV ou tabela sem RLS em `public` com SELECT para `anon`/`authenticated`.
+**Objetos novos:** a configuração de privilégios padrão do schema fica como está (mudar é decisão arquitetural que
+afeta toda migration do Lovable). A regra §1c da critical-rules pede o `revoke` na mesma migration, e o teste
+pós-aplicação confere MVs, views sem `security_invoker` e tabelas sem RLS em `public`.
 
 ## 4. Parte C — testes
 

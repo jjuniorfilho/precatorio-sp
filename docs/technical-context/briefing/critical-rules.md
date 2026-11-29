@@ -25,13 +25,15 @@
   `service_role` conta como admin). Função só de cron/trigger/interna: `revoke execute ... from authenticated`.
 - **Ao recriar (`CREATE OR REPLACE`) qualquer uma das 54 RPCs com guard a partir de um arquivo antigo de `sql/`,
   inclua a linha do guard** — o `CREATE OR REPLACE` mantém o grant de `authenticated` e o guard some em silêncio.
-  Lista: `for221_backup.classificacao` (classe `admin`/`worker`). Conferência: `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`
+  Guard de RPC de carteira (admin ou parceiro): `public._carteira_guard()` / `public.assert_admin_or_parceiro()`
+  (classe `admin_ou_parceiro`, FOR-222/226).
+  Lista: `for221_backup.classificacao` (classes `admin`/`worker`/`admin_ou_parceiro`). Conferência: `sql/2026-11-28_for221_2_teste_pos_aplicacao.sql`
   (varre todas e acusa guard ausente).
 
 ### 1c. MV, view e tabela sem RLS em `public` (FOR-229)
-- MV não tem RLS, e o default do schema dá ALL para `anon`/`authenticated` em objeto novo. Toda MV, tabela sem RLS
-  ou view sem `security_invoker` criada em `public` leva na mesma migration
-  `revoke all on <objeto> from anon, authenticated;` (crons e RPCs `security definer` leem como dono).
+- Toda MV, tabela sem RLS ou view sem `security_invoker` criada em `public` leva na mesma migration
+  `revoke all on <objeto> from anon, authenticated;` (MV não tem RLS; crons e RPCs `security definer` leem como dono).
+- Sequência nova em `public`: nada para `anon`; `authenticated` só `usage, select`, e só se algum login insere na tabela.
 - O /admin lê esses objetos por RPC `security definer` com guard (ex.: `resumo_descobertas_mv()`), nunca por
   `.from("mv_...")`. Ao recriar uma MV (`drop` + `create`), refaça o `revoke`.
 - Conferência: `sql/2026-11-29_for229_teste_pos_aplicacao.sql` (acusa qualquer uma legível por `anon`/`authenticated`).

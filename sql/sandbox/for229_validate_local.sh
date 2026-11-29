@@ -127,7 +127,7 @@ eq "$(val "select string_agg(proacl::text, ' ' order by proname) from pg_proc wh
    "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres} {postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}" \
    "ACL das duas igual à de produção"
 
-# ---- objetos sem RLS com a ACL de produção (2026-11-29, depois do hotfix de anon) -------------------
+# ---- objetos sem RLS com a ACL de produção de 2026-11-29 ------------------------------------------
 psql_ -d sandbox <<'EOF'
 CREATE MATERIALIZED VIEW public.mv_processos_agrupado AS SELECT p.id, p.processo_codigo FROM public.processos p;
 CREATE MATERIALIZED VIEW public.mv_advogado_carteira AS SELECT 'SP1'::text AS oab, 1::bigint AS n;
@@ -160,7 +160,7 @@ CREATE POLICY incidentes_admin_ou_crawler ON public.incidentes FOR ALL TO authen
 CREATE TABLE public.precatorios (processo_depre text, saldo_depre bigint);
 ALTER TABLE public.precatorios ENABLE ROW LEVEL SECURITY;
 CREATE VIEW public.precatorios_publico WITH (security_invoker = true) AS SELECT * FROM public.precatorios;
--- hotfix de 2026-11 (já aplicado em produção): anon sem SELECT nas MVs e sem nada no estado dos backfills
+-- ACL de 2026-11-29 nos objetos tratados
 REVOKE SELECT ON public.mv_processos_agrupado, public.mv_advogado_carteira, public.mv_resumo_descobertas FROM anon;
 REVOKE ALL ON public.backfill_numero_depre_estado, public.backfill_valor_depre_estado FROM anon;
 REVOKE ALL ON public.mv_partes_passivas_mais_comuns FROM anon, authenticated;
@@ -175,9 +175,9 @@ EOF
 eq "$(val "select string_agg(c.relname || ':' || has_table_privilege('authenticated', c.oid, 'select')::text, ',' order by c.relname)
              from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname ~ '^(mv_|backfill_)' and c.relkind in ('m','r')")" \
    "backfill_numero_depre_estado:true,backfill_valor_depre_estado:true,mv_advogado_carteira:true,mv_partes_passivas_mais_comuns:false,mv_processos_agrupado:true,mv_resumo_descobertas:true" \
-   "ACL de partida igual à de produção (authenticated lê as 3 MVs e as 2 tabelas de estado)"
+   "ACL de partida (2026-11-29)"
 eq "$(val "select has_sequence_privilege('anon', 'public.djen_advogados_id_seq', 'update')::text || has_sequence_privilege('authenticated', 'public.djen_advogados_id_seq', 'update')::text")" \
-   "truetrue" "sequências de partida: anon e authenticated com UPDATE (como em produção)"
+   "truetrue" "sequências: ACL de partida (2026-11-29)"
 
 # ---- fixture de carteira ------------------------------------------------------------------------------
 P1=10000000-0000-0000-0000-000000000001; P2=10000000-0000-0000-0000-000000000002
