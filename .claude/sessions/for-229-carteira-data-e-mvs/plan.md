@@ -57,6 +57,11 @@ com os arquivos das fases 1 e 2.
 - Para o frontend: `adicionado_em` pode vir null (coluna `created_at` aceita null); tratar como "sem data".
 - Se o SQL 2 abortar em "ainda tem privilégio", a causa provável é grantor diferente de postgres (REVOKE vira no-op).
 - Merges da FOR-226 com `on conflict do nothing` mantêm a data do destino (anterior a esta issue).
+- Pre-PR: master-docs-checker (texto funcional, regra §1c com sequência, guard de parceiro na §1b, ponteiro na
+  backend-conventions) e test-planner (sandbox: created_at null, mover item processo, admin entre donos + limite,
+  4ª sequência, controle de leitor security invoker; teste pós-aplicação confere leitores invoker/views/pg_cron).
+  SQL 2 passou a tratar todas as sequências de `public` (hoje só as 3 djen_*). Catálogo de produção conferido:
+  nenhum leitor invoker, view dependente ou cron fora de postgres.
 
 ## FASE 4 — Gate, revisão, PR [Em Progresso ⏰]
 - `fleet-gate.sh`, code-reviewer (1 subagente por vez), pre-pr, PR com base `main`, ordem de aplicação e a linha do

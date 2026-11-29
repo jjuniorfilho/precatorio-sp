@@ -267,6 +267,39 @@ eq "$(como "$PB" "select public.carteira_mover_item('$it', '$CW')" | tail -1)|$(
 it=$(item "$CY" "$I3")
 eq "$(try authenticated "$PC" "select public.carteira_mover_item('$it', '$CC')")" "forbidden" "parceiro alheio não move"
 
+# ---- created_at null (a coluna aceita null) ------------------------------------------------------------
+CN1=40000000-0000-0000-0000-0000000000b5; CN2=40000000-0000-0000-0000-0000000000b6
+psql_ -d sandbox <<EOS
+INSERT INTO carteiras (id, owner_id, nome) VALUES ('$CN1', '$U_B', 'N1 avulso null'), ('$CN2', '$U_B', 'N2 tudo null');
+INSERT INTO carteira_itens (carteira_id, tipo, processo_id, incidente_id, created_at) VALUES
+  ('$CN1', 'incidente', null, '$I3', null), ('$CN1', 'processo', '$P2', null, '2026-07-07'),
+  ('$CN2', 'incidente', null, '$I3', null), ('$CN2', 'processo', '$P2', null, null);
+EOS
+eq "$(como "$PB" "select string_agg(tipo || ':' || coalesce(to_char(adicionado_em, 'YYYY-MM-DD'), 'null'), ' ' order by nome) from public.carteira_marcas(array['$I3']::uuid[]) where carteira_id in ('$CN1', '$CN2')" | tail -1)" \
+   "processo:2026-07-07 incidente:null" "created_at null: data conhecida vence o null; tudo null → tipo incidente e adicionado_em null"
+psql_ -d sandbox -c "delete from carteiras where id in ('$CN1', '$CN2')"
+
+# ---- mover item processo ------------------------------------------------------------------------------
+CP=40000000-0000-0000-0000-0000000000b7
+psql_ -d sandbox -c "insert into carteiras (id, owner_id, nome) values ('$CP', '$U_B', 'P destino processo'); insert into carteira_itens (carteira_id, tipo, incidente_id, created_at) values ('$CP', 'incidente', '$I1', '2025-12-12')"
+it=$(item "$CX" "$P1")
+eq "$(como "$PB" "select public.carteira_mover_item('$it', '$CP')" | tail -1)" "movido" "mover item processo P1 de X para P (que já tem avulso I1 mais antigo)"
+eq "$(como "$PB" "select string_agg(tipo || ':' || to_char(adicionado_em, 'YYYY-MM-DD'), ' ' order by incidente_id) from public.carteira_marcas(array['$I1','$I2']::uuid[]) where carteira_id = '$CP'" | tail -1)" \
+   "incidente:2025-12-12 processo:$HOJE" "I1 fica com o avulso antigo; I2 (só via processo) com a data de hoje"
+it=$(item "$CP" "$P1")
+eq "$(como "$PB" "select public.carteira_mover_item('$it', '$CY')" | tail -1)|$(desde "$CY" "$P1")" "ja_existia_no_destino|2026-05-01" "processo já no destino: mantém a data do destino"
+
+# ---- admin move entre donos (lock duplo + limite do dono do destino) ---------------------------------
+it=$(item "$CP" "$I1")
+psql_ -d sandbox -c "insert into usuarios_limites (user_id, max_itens) values ('$U_C', 1)"
+contem "$(try authenticated "$ADMIN" "select public.carteira_mover_item('$it', '$CC')")" "limite_itens" "admin → carteira de C no limite: limite_itens"
+eq "$(desde "$CP" "$I1")" "2025-12-12" "… e o item não muda de carteira nem de data"
+psql_ -d sandbox -c "update usuarios_limites set max_itens = 10 where user_id = '$U_C'"
+eq "$(como "$ADMIN" "select public.carteira_mover_item('$it', '$CC')" | tail -1)|$(desde "$CC" "$I1")" "movido|$HOJE" "admin move de B para C: created_at = hoje"
+eq "$(marcas "$PC" "$I1")|$(como "$PB" "select count(*) from public.carteira_marcas(array['$I1']::uuid[]) where carteira_id = '$CC'" | tail -1)" \
+   "$CC:processo:2026-01-01|0" "marcas: C vê a carteira dele (processo mais antigo que o avulso movido); B não vê a de C"
+psql_ -d sandbox -c "delete from usuarios_limites where user_id = '$U_C'"
+
 # ---- idempotência -----------------------------------------------------------------------------------
 saida="$(psql_ -d sandbox -f "$SQL1" 2>&1)" || { echo "$saida"; falha "reaplicar SQL 1 falhou"; }
 eq "$(val "select string_agg(md5(prosrc), ',' order by assinatura) from for221_backup.for229_funcoes")" \
@@ -280,6 +313,8 @@ contem "$saida" "SQL 2 não aplicado" "2b antes do 2 aborta com mensagem clara"
 eq "$(val "select has_table_privilege('authenticated', 'public.mv_resumo_descobertas', 'select')")" "t" "… e não revoga nada"
 
 acl_snapshot() { echo "create table $1 as select c.relname, a.grantee::regrole::text as grantee, a.privilege_type from pg_class c cross join lateral aclexplode(c.relacl) a where c.relnamespace = 'public'::regnamespace and c.relkind in ('m','r','S','v')"; }
+# 4ª sequência fora das djen_* (nasce com o default do schema): o SQL 2 trata todas as de public
+psql_ -d sandbox -c "create sequence public.outra_seq"
 psql_ -d sandbox -c "$(acl_snapshot sb.acl_antes)"
 psql_ -d sandbox -c "create table sb.classe_antes as select * from for221_backup.classificacao"
 
@@ -310,7 +345,7 @@ eq "$(try authenticated "$CRAWLER" "select setval('public.djen_advogados_id_seq'
 
 # idempotência
 saida="$(psql_ -d sandbox -f "$SQL2" 2>&1)" || { echo "$saida"; falha "reaplicar SQL 2 falhou"; }
-eq "$(val "select count(*) from for221_backup.classificacao where nome = 'resumo_descobertas_mv'")|$(val "select count(*) from for221_backup.for229_acl")" "1|8" "SQL 2 reaplicado: 1 linha de classificação, backup de ACL dos 8 objetos"
+eq "$(val "select count(*) from for221_backup.classificacao where nome = 'resumo_descobertas_mv'")|$(val "select count(*) from for221_backup.for229_acl")" "1|9" "SQL 2 reaplicado: 1 linha de classificação, backup de ACL dos 9 objetos (5 + 4 sequências)"
 
 # teste pós-aplicação (2b pendente)
 out=$(psql_ -d sandbox -f "$TESTE" 2>&1 || true)
@@ -320,6 +355,15 @@ ok "teste pós-aplicação antes do 2b: 0 falhas, 2b pendente avisado"
 out=$(psql_ -d sandbox -f "$SQL221_2" 2>&1 || true)
 grep -q "FOR-221 TESTE: 0 falha(s)" <<<"$out" || { echo "$out"; falha "for221_2 depois do SQL 2 reportou falhas"; }
 ok "for221_2 depois do SQL 2: 0 falhas (varredura inclui resumo_descobertas_mv)"
+
+eq "$(val "select has_sequence_privilege('anon', 'public.outra_seq', 'usage')::text || has_sequence_privilege('authenticated', 'public.outra_seq', 'update')::text")" "falsefalse" "sequência fora das djen_* também tratada"
+
+# controle negativo: leitor security invoker de objeto fechado
+psql_ -d sandbox -c "create function public.f_for229_controle() returns bigint language sql stable as 'select count(*) from public.mv_processos_agrupado'; grant execute on function public.f_for229_controle() to authenticated"
+out=$(psql_ -d sandbox -f "$TESTE" 2>&1 || true)
+grep -q "f_for229_controle() é security invoker" <<<"$out" || { echo "$out"; falha "teste não pegou leitor security invoker"; }
+ok "controle negativo: o teste acusa função security invoker que lê objeto fechado"
+psql_ -d sandbox -c "drop function public.f_for229_controle()"
 
 # controle negativo da varredura do teste: view sem security_invoker e tabela sem RLS legíveis
 psql_ -d sandbox -c "create view public.v_for229_controle as select 1 as x; create table public.t_for229_controle (x int)"

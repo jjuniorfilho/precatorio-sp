@@ -34,6 +34,44 @@ declare
 begin
   v_2b := not has_table_privilege('authenticated', 'public.mv_resumo_descobertas', 'select');
 
+  -- Leitores que dependem do privilégio de quem chama: função SECURITY INVOKER executável por authenticated que cita
+  -- um objeto fechado quebraria com 42501 (os leitores esperados são security definer ou crons como postgres)
+  for c in
+    select p.oid::regprocedure::text as fn
+      from pg_proc p
+     where p.pronamespace = 'public'::regnamespace and not p.prosecdef
+       and has_function_privilege('authenticated', p.oid, 'execute')
+       and p.prosrc ~ '(mv_processos_agrupado|mv_advogado_carteira|mv_resumo_descobertas|backfill_numero_depre_estado|backfill_valor_depre_estado)'
+  loop
+    v_falhas := v_falhas + 1;
+    v_rep := v_rep || format(E'\n✘  %s é security invoker, executável por authenticated e lê um objeto fechado', c.fn);
+  end loop;
+  for c in
+    select distinct v.oid::regclass::text as obj
+      from pg_depend d
+      join pg_rewrite rw on rw.oid = d.objid
+      join pg_class v on v.oid = rw.ev_class
+     where d.classid = 'pg_rewrite'::regclass and v.relkind = 'v'
+       and d.refobjid in (select oid from pg_class where relnamespace = 'public'::regnamespace
+                            and relname in ('mv_processos_agrupado', 'mv_advogado_carteira', 'mv_resumo_descobertas',
+                                            'backfill_numero_depre_estado', 'backfill_valor_depre_estado'))
+       and has_table_privilege('authenticated', v.oid, 'select')
+  loop
+    v_falhas := v_falhas + 1;
+    v_rep := v_rep || format(E'\n✘  view %s lê um objeto fechado e é legível por authenticated', c.obj);
+  end loop;
+  if to_regclass('cron.job') is not null then
+    execute $q$select string_agg(jobid::text, ',') from cron.job
+                where username <> 'postgres'
+                  and command ~ '(mv_processos_agrupado|mv_advogado_carteira|mv_resumo_descobertas|backfill_numero_depre_estado|backfill_valor_depre_estado)'$q$
+      into v_msg;
+    if v_msg is not null then
+      v_falhas := v_falhas + 1;
+      v_rep := v_rep || format(E'\n✘  pg_cron: jobs %s citam objeto fechado e não rodam como postgres', v_msg);
+    end if;
+  end if;
+  v_rep := v_rep || E'\n·  leitores dos objetos fechados conferidos no catálogo (funções invoker, views, pg_cron)';
+
   -- ---- catálogo ------------------------------------------------------------------------------------
   for c in select * from (values
       ('carteira_marcas devolve adicionado_em',

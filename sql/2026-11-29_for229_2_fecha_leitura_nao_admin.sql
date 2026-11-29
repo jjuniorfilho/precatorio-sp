@@ -16,7 +16,7 @@
 --      backfill_numero_depre_estado, backfill_valor_depre_estado  → revoke all de anon e authenticated
 --      mv_resumo_descobertas                                       → anon: tudo; authenticated: tudo menos SELECT
 --                                                                    (o SELECT sai no SQL 2b, depois do frontend)
---      djen_advogados_id_seq, djen_depre_id_seq, djen_link_diag_id_seq → anon: tudo; authenticated: UPDATE
+--      sequências de public (hoje djen_advogados/djen_depre/djen_link_diag_id_seq) → anon: tudo; authenticated: UPDATE
 --                                                                    (USAGE fica: insert do worker com login crawler)
 --      service_role e postgres não mudam. Objeto ausente é pulado (notice).
 --   5. Auto-checagem.
@@ -103,9 +103,9 @@ insert into for221_backup.for229_acl (objeto, relkind, acl)
 select format('%I.%I', 'public', c.relname), c.relkind, c.relacl
   from pg_class c
  where c.relnamespace = 'public'::regnamespace
-   and c.relname in ('mv_processos_agrupado', 'mv_advogado_carteira', 'mv_resumo_descobertas',
-                     'backfill_numero_depre_estado', 'backfill_valor_depre_estado',
-                     'djen_advogados_id_seq', 'djen_depre_id_seq', 'djen_link_diag_id_seq')
+   and (c.relname in ('mv_processos_agrupado', 'mv_advogado_carteira', 'mv_resumo_descobertas',
+                      'backfill_numero_depre_estado', 'backfill_valor_depre_estado')
+        or c.relkind = 'S')
 on conflict (objeto) do nothing;
 
 -- ---------------------------------------------------------------------------------------------------
@@ -165,12 +165,9 @@ begin
     execute 'grant select on table public.mv_resumo_descobertas to authenticated';
   end if;
 
-  foreach v_obj in array array['public.djen_advogados_id_seq', 'public.djen_depre_id_seq',
-                               'public.djen_link_diag_id_seq'] loop
-    if to_regclass(v_obj) is null then
-      raise notice 'FOR-229: % não existe; pulado', v_obj;
-      continue;
-    end if;
+  -- todas as sequências de public (em 2026-11-29: as três djen_*_id_seq)
+  for v_obj in select format('%I.%I', 'public', s.relname) from pg_class s
+                where s.relnamespace = 'public'::regnamespace and s.relkind = 'S' loop
     execute format('revoke all on sequence %s from anon', v_obj);
     execute format('revoke update on sequence %s from authenticated', v_obj);
   end loop;
@@ -202,11 +199,12 @@ begin
       raise exception 'FOR-229: service_role perdeu SELECT em %', v_obj;
     end if;
   end loop;
-  foreach v_obj in array array['public.djen_advogados_id_seq', 'public.djen_depre_id_seq', 'public.djen_link_diag_id_seq'] loop
-    continue when to_regclass(v_obj) is null;
+  for v_obj in select format('%I.%I', 'public', s.relname) from pg_class s
+                where s.relnamespace = 'public'::regnamespace and s.relkind = 'S' loop
     if has_sequence_privilege('anon', v_obj, 'select,usage,update')
        or has_sequence_privilege('authenticated', v_obj, 'update')
-       or not has_sequence_privilege('authenticated', v_obj, 'usage') then
+       or (v_obj in ('public.djen_advogados_id_seq', 'public.djen_depre_id_seq', 'public.djen_link_diag_id_seq')
+           and not has_sequence_privilege('authenticated', v_obj, 'usage')) then
       raise exception 'FOR-229: privilégios inesperados na sequência %', v_obj;
     end if;
   end loop;
