@@ -48,7 +48,7 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
 
 ### Comentários:
 - Os textos novos das funções foram gerados a partir dos arquivos vivos por substituições exatas (cada âncora casou 1 vez); o sandbox prova que, revertendo o bloco da carteira, a declaração `v_ids` e o guard, o corpo é o vivo exato.
-- Sandbox: 87 checagens ✔ (`sql/sandbox/for226_validate_local.sh`). Comparação viva × nova do ramo nulo: 186 chamadas (31 combinações de filtro × 5 paginações + contar), SQL gerado byte a byte igual e mesmo resultado.
+- Sandbox: 100 checagens ✔ (após pre-pr) (`sql/sandbox/for226_validate_local.sh`). Comparação viva × nova do ramo nulo: 186 chamadas (31 combinações de filtro × 5 paginações + contar), SQL gerado byte a byte igual e mesmo resultado.
 - `FOR226_DUMP_DIR=<dir> sql/sandbox/for226_validate_local.sh` grava o SQL gerado das buscas de referência (usado no EXPLAIN).
 - EXPLAIN em prod (2026-11-29, sem ANALYZE):
   - sem filtro: `Index Scan using idx_incidentes_valor_efetivo`, Limit 51, custo total 1112 (texto gerado idêntico ao vivo → mesmo plano);
@@ -66,3 +66,13 @@ Fases sequenciais (cada uma depende da anterior), exceto a FASE 5 (EXPLAIN), que
 - **Para decisão do lead/produto (não alterado):** em `merge_legado_cumprimento_para_principal`, o "processo atual" é um processo real que vira cumprimento do principal. Com o item `tipo='processo'` repontado (§6), a carteira passa a mostrar todos os incidentes do principal, inclusive os de outros cumprimentos. Alternativa: converter o item em itens avulsos dos incidentes que estavam no processo atual. Isso conta no `max_itens`.
 - Conhecido, baixa probabilidade (não alterado): um `carteira_adicionar` do processo real na mesma carteira, concorrente entre o dedupe e o `update`, faz o merge falhar com 23505. O job do crawler é refeito. Alternativa: `insert ... on conflict do nothing` e deixar o cascade apagar os itens do legado.
 - `_carteira_acesso` não aceita chamada interna sem JWT: com `p_carteira_id`, o SQL Editor ou o cron recebem `forbidden`. É coerente com as RPCs `carteira_*`.
+- Pre-PR, 2026-11-29:
+  - master-docs-checker: alinhado. Os ajustes em relação ao §3/§6 da FOR-220 foram registrados no architecture.md.
+  - test-planner: o sandbox ganhou estes cenários:
+    - carteira grande (processo com 20 mil incidentes: contar, paginação, PK);
+    - carteira combinada com busca por número, advogado e OAB;
+    - dedupe nos 4 merges;
+    - item avulso de incidente de processo mergeado;
+    - merge repetido = no-op.
+  - Teste 3e4: confere no catálogo dono/RLS de `carteiras`/`carteira_itens` e escolhe a carteira com mais itens.
+  - Em prod, 2026-11-29: `postgres` é dono das tabelas e das funções, com `rolbypassrls`; nenhuma tabela tem FORCE RLS.

@@ -133,8 +133,22 @@ begin
   if v_n = 2 then v_ok := v_ok + 1; v_rep := v_rep || E'\n✔  catálogo: helpers novos sem EXECUTE para anon/authenticated';
   else v_falhas := v_falhas + 1; v_rep := v_rep || format(E'\n✘  catálogo: helpers novos fechados: %s de 2', v_n); end if;
 
+  -- RPCs e merges leem/escrevem carteira_itens como o dono das funções: ele precisa passar pela RLS (dono da
+  -- tabela sem FORCE ROW LEVEL SECURITY, ou papel com BYPASSRLS)
+  select count(*) into v_n
+    from pg_class t join pg_roles r on r.oid = t.relowner
+   where t.oid in ('public.carteiras'::regclass, 'public.carteira_itens'::regclass)
+     and t.relowner = (select proowner from pg_proc where oid = 'public._carteira_incidente_ids(uuid)'::regprocedure)
+     and (r.rolbypassrls or not t.relforcerowsecurity);
+  if v_n = 2 then v_ok := v_ok + 1; v_rep := v_rep || E'\n✔  catálogo: carteiras/carteira_itens com o mesmo dono das funções e sem FORCE RLS';
+  else v_falhas := v_falhas + 1; v_rep := v_rep || E'\n✘  catálogo: dono/RLS de carteiras/carteira_itens impede as funções'; end if;
+
   -- ---- carteira real (se houver) ------------------------------------------------------------------
-  select ca.id, ca.owner_id into v_cart, v_owner from public.carteiras ca limit 1;
+  -- a carteira com mais itens (tabela pequena; exercita processo inteiro + avulsos quando houver)
+  select ca.id, ca.owner_id into v_cart, v_owner
+    from public.carteiras ca
+   order by (select count(*) from public.carteira_itens ci where ci.carteira_id = ca.id) desc
+   limit 1;
   if v_cart is null then
     v_rep := v_rep || E'\n·  nenhuma carteira em produção ainda: casos de conteúdo (dono/alheio/admin numa carteira real) pulados';
   else

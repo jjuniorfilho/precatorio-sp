@@ -348,7 +348,7 @@ eq "$(val "select string_agg(proname||':'||has_function_privilege('anon',oid,'ex
 # ---- teste pós-aplicação SEM carteira (caso de prod hoje) -----------------------------------------------
 out=$(psql_ -d sandbox -f "$TESTE" 2>&1 || true)
 echo "$out" | sed -n '/FOR-226 TESTE/,$p' | sed 's/^/    | /'
-grep -q "FOR-226 TESTE: 0 falha(s)" <<<"$out" || falha "teste pós-aplicação (sem carteira) reportou falhas"
+grep -q "FOR-226 TESTE: 0 falha(s)" <<<"$out" || { echo "$out"; falha "teste pós-aplicação (sem carteira) reportou falhas"; }
 grep -q "nenhuma carteira em produção ainda" <<<"$out" || falha "teste pós-aplicação deveria avisar que pulou os casos de conteúdo"
 ok "teste pós-aplicação sem carteira: 0 falhas, casos de conteúdo pulados e avisados"
 
@@ -388,6 +388,22 @@ eq "$(como "$PB" "select string_agg(numero_incidente, ',') from public.buscar_pr
 eq "$(como "$PB" "select public.contar_processos_incidente(p_carteira_id => '$CB2')" | tail -1)" "0" "carteira vazia: contar = 0"
 eq "$(como "$PB" "select count(*) from public.buscar_processos_incidente(p_carteira_id => '$CB2')" | tail -1)" "0" "carteira vazia: buscar = 0 linhas"
 eq "$(como "$PB" "select public.contar_processos_incidente()" | tail -1)" "6" "parceiro sem carteira: grid inteira (6 incidentes SP)"
+eq "$(como "$PB" "select public.contar_processos_incidente(p_carteira_id => '$CB1', p_q => '0000002')" | tail -1)" "3" "carteira + busca por número (subquery do _where): só os do processo P2"
+eq "$(como "$PB" "select public.contar_processos_incidente(p_carteira_id => '$CB1', p_advogado => 'adv')")$(como "$PB" "select public.contar_processos_incidente(p_carteira_id => '$CB1', p_oab => 'SP 123')" | tail -1)" "11" "carteira + advogado / OAB (exists do _where)"
+
+# carteira grande: um processo com 20 mil incidentes (ente grande) adicionado como processo inteiro
+psql_ -d sandbox -c "insert into processos (id, processo_codigo) values ('10000000-0000-0000-0000-0000000000ff', 'PBIG')" \
+  -c "insert into incidentes (processo_id, processo_codigo, numero_incidente, valor_acao) select '10000000-0000-0000-0000-0000000000ff', 'BIG-' || g, 'big' || g, g from generate_series(1, 20000) g" \
+  -c "analyze incidentes"
+CBIG=$(como "$PB" "select public.carteira_criar('B grande')" | tail -1)
+como "$PB" "select public.carteira_adicionar('$CBIG', array[(select id from incidentes where processo_codigo = 'BIG-1')]::uuid[], 'processo')" >/dev/null
+t0=$(date +%s)
+eq "$(como "$PB" "select public.contar_processos_incidente(p_carteira_id => '$CBIG')" | tail -1)" "20000" "carteira grande (processo com 20 mil incidentes): contar"
+eq "$(como "$PB" "select count(*) || ':' || bool_and(has_more) || ':' || max(valor_acao) from public.buscar_processos_incidente(p_carteira_id => '$CBIG')" | tail -1)" "50:true:20000" "carteira grande: 1ª página (50, has_more, maior valor primeiro)"
+eq "$(como "$PB" "select count(*) || ':' || bool_or(has_more) || ':' || min(valor_acao) from public.buscar_processos_incidente(p_carteira_id => '$CBIG', p_offset => 19990)" | tail -1)" "10:false:1" "carteira grande: última página"
+ok "carteira grande: 3 chamadas em $(( $(date +%s) - t0 ))s no sandbox (array de 20 mil ids no SQL gerado)"
+eq "$(psql_ -d sandbox -At -c "explain select count(*) from incidentes i join processos p on p.id = i.processo_id where p.flag_sp and i.id = any((select public._carteira_incidente_ids('$CBIG'))::uuid[])" | grep -c 'incidentes_pkey')" "1" "carteira grande: plano usa o PK de incidentes"
+psql_ -d sandbox -c "delete from carteiras where id = '$CBIG'" -c "delete from incidentes where processo_id = '10000000-0000-0000-0000-0000000000ff'" -c "delete from processos where id = '10000000-0000-0000-0000-0000000000ff'" -c "analyze incidentes"
 
 echo "--- papéis"
 for f in "select public.contar_processos_incidente(p_carteira_id => '$CC1')" "select count(*) from public.buscar_processos_incidente(p_carteira_id => '$CC1')"; do
@@ -510,31 +526,37 @@ INSERT INTO carteira_itens (carteira_id, tipo, processo_id) VALUES
   ('$CB1', 'processo', '50000000-0000-0000-0000-0000000000c1'), ('$CB1', 'processo', '50000000-0000-0000-0000-0000000000d1'),
   ('$CB1', 'processo', '50000000-0000-0000-0000-0000000000e1');
 INSERT INTO carteira_itens (carteira_id, tipo, incidente_id) VALUES
-  ('$CB1', 'incidente', '60000000-0000-0000-0000-0000000000f1'), ('$CB1', 'incidente', '60000000-0000-0000-0000-0000000000f3');
+  ('$CB1', 'incidente', '60000000-0000-0000-0000-0000000000f1'), ('$CB1', 'incidente', '60000000-0000-0000-0000-0000000000f3'),
+  ('$CB1', 'incidente', '60000000-0000-0000-0000-0000000000c1');   -- incidente de processo que será mergeado: continua
 -- C um: legado E real na mesma carteira (dedupe)
 INSERT INTO carteira_itens (carteira_id, tipo, processo_id) VALUES
   ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000a1'), ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000a2'),
-  ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000c1'), ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000c2');
+  ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000c1'), ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000c2'),
+  ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000b1'), ('$CC1', 'processo', '50000000-0000-0000-0000-0000000000b2');
 INSERT INTO carteira_itens (carteira_id, tipo, incidente_id) VALUES
   ('$CC1', 'incidente', '60000000-0000-0000-0000-0000000000f1'), ('$CC1', 'incidente', '60000000-0000-0000-0000-0000000000f2');
 EOF
 itens() { val "select string_agg(coalesce(p.processo_codigo, i.processo_codigo), ',' order by coalesce(p.processo_codigo, i.processo_codigo)) from carteira_itens ci left join processos p on p.id = ci.processo_id left join incidentes i on i.id = ci.incidente_id where ci.carteira_id = '$1' and coalesce(p.processo_codigo, i.processo_codigo) !~ '^(P[0-9]|I[0-9])'"; }
-eq "$(itens "$CB1")" "ATUAL-P3,AVULSO-PX,LEGADO-I10,LEGADO-I9,LEGADO-P1,LEGADO-P2,LEGADO-P5" "antes: itens de B um (fora os da grid)"
-eq "$(itens "$CC1")" "ATUAL-P3,I-REAL-9,LEGADO-I9,LEGADO-P1,PRINC-P3,REAL-P1" "antes: itens de C um (legado e real juntos)"
+eq "$(itens "$CB1")" "ATUAL-P3,AVULSO-PX,I-C1,LEGADO-I10,LEGADO-I9,LEGADO-P1,LEGADO-P2,LEGADO-P5" "antes: itens de B um (fora os da grid)"
+eq "$(itens "$CC1")" "ATUAL-P3,I-REAL-9,LEGADO-I9,LEGADO-P1,LEGADO-P2,PRINC-P3,REAL-P1,REAL-P2" "antes: itens de C um (legado e real juntos)"
 eq "$(try authenticated "$CRAWLER" "select public.merge_legado_processo('50000000-0000-0000-0000-0000000000a1', '50000000-0000-0000-0000-0000000000a2')")" "ok" "crawler: merge_legado_processo"
 eq "$(try authenticated "$CRAWLER" "select public.merge_legado_processo_para_cumprimento('50000000-0000-0000-0000-0000000000b1', '50000000-0000-0000-0000-0000000000b2', '5c000000-0000-0000-0000-0000000000b2')")" "ok" "crawler: merge_legado_processo_para_cumprimento"
 eq "$(try authenticated "$CRAWLER" "select public.merge_legado_cumprimento_para_principal('50000000-0000-0000-0000-0000000000c1', '50000000-0000-0000-0000-0000000000c2')")" "ok" "crawler: merge_legado_cumprimento_para_principal"
 eq "$(try authenticated "$CRAWLER" "select public.merge_legado_incidente('60000000-0000-0000-0000-0000000000f1', '60000000-0000-0000-0000-0000000000f2')")" "ok" "crawler: merge_legado_incidente"
 eq "$(try authenticated "$CRAWLER" "select public.merge_legado_incidente('60000000-0000-0000-0000-0000000000f3', gen_random_uuid())")" "ok" "crawler: merge_legado_incidente com real inexistente (não falha)"
 eq "$(try authenticated "$CRAWLER" "select public.merge_legado_processo('50000000-0000-0000-0000-0000000000e1', gen_random_uuid())")" "ok" "crawler: merge_legado_processo com real inexistente e sem incidentes (não falha, como antes)"
-eq "$(itens "$CB1")" "AVULSO-PX,I-REAL-9,PRINC-P3,REAL-P1,REAL-P2" "B um: legado→real repontado nos 4 merges; itens cujo real não existe saíram pelo cascade (como antes)"
-eq "$(itens "$CC1")" "I-REAL-9,PRINC-P3,REAL-P1" "C um: duplicata no destino deduplicada (1 REAL-P1, 1 PRINC-P3, 1 I-REAL-9)"
+eq "$(itens "$CB1")" "AVULSO-PX,I-C1,I-REAL-9,PRINC-P3,REAL-P1,REAL-P2" "B um: legado→real repontado nos 4 merges; itens cujo real não existe saíram pelo cascade (como antes)"
+eq "$(itens "$CC1")" "I-REAL-9,PRINC-P3,REAL-P1,REAL-P2" "C um: duplicata no destino deduplicada nos 4 merges (1 REAL-P1, 1 REAL-P2, 1 PRINC-P3, 1 I-REAL-9)"
+eq "$(como "$PB" "select count(*) from public.buscar_processos_incidente(p_carteira_id => '$CB1') where numero_incidente = 'ic1'" | tail -1)" "1" "item avulso de incidente cujo processo foi mergeado continua e aparece na grid da carteira"
+antes=$(itens "$CB1")$(itens "$CC1")
+eq "$(try authenticated "$CRAWLER" "select public.merge_legado_processo('50000000-0000-0000-0000-0000000000a1', '50000000-0000-0000-0000-0000000000a2')")$(try authenticated "$CRAWLER" "select public.merge_legado_incidente('60000000-0000-0000-0000-0000000000f1', '60000000-0000-0000-0000-0000000000f2')")" "okok" "merge repetido (já reconciliado): no-op sem erro"
+eq "$(itens "$CB1")$(itens "$CC1")" "$antes" "merge repetido não mexe nas carteiras"
 eq "$(val "select count(*) from carteira_itens ci left join processos p on p.id = ci.processo_id left join incidentes i on i.id = ci.incidente_id where (ci.tipo = 'processo' and p.id is null) or (ci.tipo = 'incidente' and i.id is null)")" "0" "nenhum item órfão"
 eq "$(val "select count(*) from processos where processo_codigo like 'LEGADO-P%' or processo_codigo = 'ATUAL-P3'")" "0" "processos legados apagados (resto do merge igual)"
 eq "$(val "select processo_id from incidentes where processo_codigo = 'LEGADO-I-A1'")" "50000000-0000-0000-0000-0000000000a2" "incidentes movidos para o real (resto do merge igual)"
 eq "$(como "$PB" "select public.contar_processos_incidente(p_carteira_id => '$CB1') >= 4" | tail -1)" "t" "grid da carteira segue funcionando depois dos merges"
 psql_ -d sandbox -c "delete from processos where processo_codigo = 'AVULSO-PX'"
-eq "$(itens "$CB1")" "I-REAL-9,PRINC-P3,REAL-P1,REAL-P2" "FK on delete cascade continua: processo apagado por outro caminho remove o item"
+eq "$(itens "$CB1")" "I-C1,I-REAL-9,PRINC-P3,REAL-P1,REAL-P2" "FK on delete cascade continua: processo apagado por outro caminho remove o item"
 eq "$(try authenticated "$PB" "select public.merge_legado_processo(gen_random_uuid(), gen_random_uuid())")" "forbidden" "parceiro: merges continuam barrados (guard da FOR-221)"
 
 # ---- teste pós-aplicação COM carteira ---------------------------------------------------------------
