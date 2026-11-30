@@ -36,7 +36,8 @@ begin
        not exists (select 1 from cron.job where jobname in ('refresh-mv-advogados', 'refresh-advogados'))),
       ('um único job do pg_cron atualiza mv_advogado_carteira',
        (select count(*) from cron.job
-         where command ilike '%mv_advogado_carteira%' or command ilike '%refresh_mv_advogados%') = 1),
+         where command ~* 'refresh[[:space:]]+materialized[[:space:]]+view[^;]*mv_advogado_carteira'
+            or command ~* 'refresh_mv_advogado') = 1),
       ('MV sem privilégio para anon/authenticated (critical-rules 1c)',
        not has_table_privilege('anon', 'public.mv_advogado_carteira', 'select')
        and not has_table_privilege('authenticated', 'public.mv_advogado_carteira', 'select')),
@@ -60,10 +61,10 @@ begin
     select d.status, d.start_time, d.end_time, left(d.return_message, 160) as msg into v_run
       from cron.job_run_details d
      where d.jobid = v_job.jobid and d.command = v_job.command
-       -- só o agendamento novo (minutos 07/37): o jobid 8 já rodava este MESMO comando às 12:00 UTC e falhava
-       -- todo dia desde 27/07 — sem este filtro o teste acusaria a falha antiga antes do 1º tick novo.
-       and extract(minute from d.start_time at time zone 'UTC') in (7, 37)
-     order by d.start_time desc limit 1;
+       -- exclui o agendamento ANTIGO (12:00 UTC, minuto 0): o jobid 8 já rodava este MESMO comando e falhava todo
+       -- dia desde 27/07. Linha sem start_time (pg_cron: "job startup timeout") ou que escorregou para :08 CONTA.
+       and coalesce(extract(minute from d.start_time at time zone 'UTC'), -1) <> 0
+     order by d.runid desc limit 1;
     if v_run.status is null then
       v_rep := v_rep || E'\n·  job consolidado ainda não rodou com o comando novo (rode este teste de novo depois do próximo :07/:37)';
     elsif v_run.status = 'succeeded' then

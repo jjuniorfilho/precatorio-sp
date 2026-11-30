@@ -20,7 +20,9 @@
 --   public.refresh_mv_advogados() fica sem job (é fechada: sem EXECUTE para anon/authenticated) e não é dropada.
 --
 -- Como aplicar: SQL Editor do Supabase, o arquivo inteiro, FORA dos minutos :00 e :30 (o job 7 segura lock ~74 s
--- nesses minutos; com lock_timeout de 5 s a aplicação falharia limpa — é só rodar de novo).
+-- nesses minutos; com lock_timeout de 5 s a aplicação falharia limpa — é só rodar de novo). Depois de aplicado, o
+-- refresh concorrente roda em :07 e :37 e segura ExclusiveLock por alguns minutos: reaplicar ou rodar o ROLLBACK
+-- nesses minutos também falha por lock_timeout (sem efeito parcial) — rodar fora deles.
 -- Depois: sql/2026-11-30_for228_teste_pos_aplicacao.sql (de preferência depois do próximo :07/:37).
 --
 -- ATENÇÃO para o futuro: se a MV for recriada (drop + create), recriar também o índice deste arquivo e o revoke.
@@ -37,6 +39,18 @@ declare
 begin
   if to_regclass('public.mv_advogado_carteira') is null then
     raise exception 'FOR-228: public.mv_advogado_carteira não existe';
+  end if;
+  -- índice com este nome mas errado (não único, inválido, outra coluna): o "if not exists" abaixo não o
+  -- substituiria e o refresh concorrente seguiria falhando — aborta para alguém olhar.
+  if to_regclass('public.mv_advogado_carteira_adv_key_uidx') is not null
+     and not exists (select 1 from pg_index x
+                      where x.indexrelid = to_regclass('public.mv_advogado_carteira_adv_key_uidx')
+                        and x.indrelid = to_regclass('public.mv_advogado_carteira')
+                        and x.indisunique and x.indisvalid and x.indpred is null and x.indexprs is null
+                        and x.indnatts = 1
+                        and (select a.attname from pg_attribute a
+                              where a.attrelid = x.indrelid and a.attnum = x.indkey[0]) = 'adv_key') then
+    raise exception 'FOR-228: já existe mv_advogado_carteira_adv_key_uidx mas não é unique válido só em adv_key — conferir';
   end if;
   if to_regclass('public.mv_advogado_carteira_adv_key_uidx') is null then
     select count(*) into v_dup
@@ -75,12 +89,17 @@ begin
 end
 $for228_jobs$;
 
--- pg_cron >= 1.3: schedule com nome existente ATUALIZA o job (mantém o jobid 8).
-select cron.schedule(
-  'refresh-mv-advogado-carteira',
-  '7,37 * * * *',
-  'select public.refresh_mv_advogado_carteira();'
-);
+-- pg_cron >= 1.3: schedule com nome existente ATUALIZA o job (mantém o jobid 8). O upsert não garante religar um
+-- job desativado, então o alter_job deixa active explícito.
+do $for228_sched$
+declare
+  v_id bigint;
+begin
+  v_id := cron.schedule('refresh-mv-advogado-carteira', '7,37 * * * *',
+                        'select public.refresh_mv_advogado_carteira();');
+  perform cron.alter_job(job_id := v_id, active := true);
+end
+$for228_sched$;
 
 commit;
 

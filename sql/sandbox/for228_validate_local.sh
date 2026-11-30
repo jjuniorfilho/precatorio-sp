@@ -60,9 +60,17 @@ CREATE FUNCTION cron.schedule(job_name text, schedule text, command text) RETURN
 DECLARE v bigint;
 BEGIN
   INSERT INTO cron.job (jobname, schedule, command) VALUES (job_name, schedule, command)
-  ON CONFLICT (jobname) DO UPDATE SET schedule = excluded.schedule, command = excluded.command, active = true
+  ON CONFLICT (jobname) DO UPDATE SET schedule = excluded.schedule, command = excluded.command   -- não mexe em active
   RETURNING jobid INTO v;
   RETURN v;
+END $$;
+CREATE FUNCTION cron.alter_job(job_id bigint, schedule text DEFAULT NULL, command text DEFAULT NULL,
+  database text DEFAULT NULL, username text DEFAULT NULL, active boolean DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE cron.job j SET schedule = coalesce(alter_job.schedule, j.schedule), command = coalesce(alter_job.command, j.command),
+         active = coalesce(alter_job.active, j.active)
+   WHERE j.jobid = alter_job.job_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Job % does not exist', job_id; END IF;
 END $$;
 CREATE FUNCTION cron.unschedule(job_name text) RETURNS boolean LANGUAGE plpgsql AS $$
 BEGIN
@@ -118,6 +126,15 @@ eq "$(indice)" "0" "índice não criado (transação inteira desfeita)"
 eq "$(jobs)" "$JOBS_ANTES" "jobs intactos"
 psql_ -d sandbox -c "update cron.job set username = 'postgres' where jobname = 'refresh-advogados'"
 
+echo "== (g) índice com o mesmo nome mas errado aborta"
+psql_ -d sandbox -c "create index mv_advogado_carteira_adv_key_uidx on public.mv_advogado_carteira (advogado_nome)"
+contem "$(psql_ -d sandbox -f "$SQL" 2>&1 || true)" "não é unique válido" "migration aborta com índice errado de mesmo nome"
+eq "$(jobs)" "$JOBS_ANTES" "jobs intactos"
+psql_ -d sandbox -c "drop index public.mv_advogado_carteira_adv_key_uidx"
+
+echo "== (h) job 8 desativado é religado"
+psql_ -d sandbox -c "update cron.job set active = false where jobname = 'refresh-mv-advogado-carteira'"
+
 echo "== (a) aplicação"
 psql_ -d sandbox -f "$SQL" >/dev/null
 eq "$(indice)" "1" "índice único criado"
@@ -125,6 +142,7 @@ eq "$(val "select indexdef from pg_indexes where indexname = 'mv_advogado_cartei
   "CREATE UNIQUE INDEX mv_advogado_carteira_adv_key_uidx ON public.mv_advogado_carteira USING btree (adv_key)" "definição do índice"
 eq "$(jobs)" "refresh-mv-advogado-carteira|7,37 * * * *|select public.refresh_mv_advogado_carteira();" "um job só, 7,37, wrapper"
 eq "$(val "select jobid from cron.job where jobname = 'refresh-mv-advogado-carteira'")" "$JOBID8" "jobid do job 8 preservado"
+eq "$(val "select active from cron.job where jobname = 'refresh-mv-advogado-carteira'")" "t" "job religado (estava active=false)"
 eq "$(val "select has_table_privilege('authenticated', 'public.mv_advogado_carteira', 'select')")" "f" "revoke da MV aplicado"
 psql_ -d sandbox -c "insert into public.partes_sb values ('MG9', 'Davi', 2)" -c "select public.refresh_mv_advogado_carteira()" >/dev/null
 # 3 chaves antes (SP123456, NOME:BRUNO — 'Bruno' e 'bruno' colapsam —, RJ1) + MG9 = 4
@@ -147,6 +165,19 @@ R="$(relatorio)"
 contem "$R" "FOR-228 TESTE: 1 falha(s)" "failed conta como falha"
 contem "$R" "ERROR: boom" "relatório traz a mensagem do failed"
 psql_ -d sandbox -c "delete from cron.job_run_details"
+# pg_cron real: "job startup timeout" entra como failed SEM start_time — tem que contar como falha
+psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, return_message, start_time) values ($JOBID8, '$CMD', 'failed', 'job startup timeout', null)"
+contem "$(relatorio)" "FOR-228 TESTE: 1 falha(s)" "failed sem start_time (startup timeout) conta como falha"
+# execução que escorregou para :08 conta (runid mais novo)
+psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, start_time, end_time) values ($JOBID8, '$CMD', 'succeeded', date_trunc('hour', now()) + interval '8 min', date_trunc('hour', now()) + interval '10 min')"
+contem "$(relatorio)" "FOR-228 TESTE: 0 falha(s), 7 ok" "succeeded escorregado para :08 conta como ok"
+psql_ -d sandbox -c "delete from cron.job_run_details"
+# job que só LÊ a MV não conta como refresher; um 2º refresher conta (✘)
+psql_ -d sandbox -c "select cron.schedule('leitura-mv', '0 3 * * *', 'select count(*) from mv_advogado_carteira')" >/dev/null
+contem "$(relatorio)" "FOR-228 TESTE: 0 falha(s)" "job que só lê a MV não vira falso ✘"
+psql_ -d sandbox -c "select cron.schedule('outro-refresh', '0 3 * * *', 'refresh materialized view concurrently public.mv_advogado_carteira')" >/dev/null
+contem "$(relatorio)" "✘  um único job" "2º job de refresh é acusado"
+psql_ -d sandbox -c "select cron.unschedule('leitura-mv')" -c "select cron.unschedule('outro-refresh')" >/dev/null
 
 echo "== (b) reaplicação (idempotência)"
 psql_ -d sandbox -f "$SQL" >/dev/null

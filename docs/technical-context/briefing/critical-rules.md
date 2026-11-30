@@ -44,7 +44,9 @@
   `revoke all on <objeto> from anon, authenticated;` (MV não tem RLS; crons e RPCs `security definer` leem como dono).
 - Sequência nova em `public`: nada para `anon`; `authenticated` só `usage, select`, e só se algum login insere na tabela.
 - O /admin lê esses objetos por RPC `security definer` com guard (ex.: `resumo_descobertas_mv()`), nunca por
-  `.from("mv_...")`. Ao recriar uma MV (`drop` + `create`), refaça o `revoke`.
+  `.from("mv_...")`. Ao recriar uma MV (`drop` + `create`), refaça o `revoke` **e o índice único** que o
+  `refresh … concurrently` dos crons exige (sem ele o refresh falha em silêncio — FOR-228: `mv_advogado_carteira` ficou
+  4 meses sem índice; o refresh fica num job só, `refresh-mv-advogado-carteira`).
 - Conferência: `sql/2026-11-29_for229_teste_pos_aplicacao.sql` (acusa qualquer uma legível por `anon`/`authenticated`).
 
 ### 2. Busca tolerante a formato
