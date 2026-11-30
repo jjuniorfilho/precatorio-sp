@@ -82,16 +82,28 @@ function indiceDicionarioPorTamanho(): Map<number, string[]> {
   return _porTamanho;
 }
 
-/** Ajusta `guess` pra palavra do dicionário geral de inglês mais próxima (distância <= 2),
- * olhando só palavras de comprimento parecido (não varre o dicionário inteiro). Se `guess` já é
- * uma palavra do dicionário, ou nada está perto o bastante, devolve `guess` sem mudar. */
+/** Quantos erros de 1 caractere aceitar antes de desistir de achar parecido, por tamanho do
+ * palpite — numa palavra curta (<=5) um erro de 2 caracteres já é quase metade da palavra
+ * (achado da revisão: "ab" virava "abac", distância 2 numa palavra de 2 letras). */
+function distanciaMaximaAceita(tamanho: number): number {
+  return tamanho <= 5 ? 1 : 2;
+}
+
+/** Ajusta `guess` pra palavra do dicionário geral de inglês mais próxima, olhando só palavras de
+ * comprimento parecido (o dicionário tem ~75 mil palavras de 4-8 letras; pra um palpite de 6
+ * letras isso ainda varre as ~75 mil de tamanho 4 a 8 — rápido, ~10ms medido, mas não é "sem
+ * varrer o dicionário inteiro" como dizia a versão anterior deste comentário). Se `guess` já é
+ * uma palavra do dicionário, ou nada está perto o bastante (ver `distanciaMaximaAceita`), devolve
+ * `guess` sem mudar — o dicionário não tem flexões (plural, passado…), então um palpite CERTO
+ * mas flexionado (ex.: "walked") pode não estar lá; melhor manter cru do que "corrigir" errado. */
 function ajustarParaDicionario(guess: string): string {
   if (!guess || !/^[a-z]+$/.test(guess)) return guess;
   const porTamanho = indiceDicionarioPorTamanho();
   if (porTamanho.get(guess.length)?.includes(guess)) return guess;
+  const limite = distanciaMaximaAceita(guess.length);
   let melhor = guess;
-  let melhorDist = 3; // só aceita distância 1 ou 2 — 3+ é "nada parecido", mantém o palpite cru
-  for (let len = Math.max(1, guess.length - 2); len <= guess.length + 2; len++) {
+  let melhorDist = limite + 1; // só aceita até `limite`; mantém o palpite cru se nada entrar nisso
+  for (let len = Math.max(1, guess.length - limite); len <= guess.length + limite; len++) {
     for (const w of porTamanho.get(len) ?? []) {
       const d = levenshtein(guess, w);
       if (d < melhorDist) {
@@ -104,12 +116,16 @@ function ajustarParaDicionario(guess: string): string {
   return melhor;
 }
 
-/** Palpite mais votado entre as leituras das variantes (empate: a primeira que apareceu). */
+/** Palpite mais votado entre as leituras das variantes (empate: a primeira que apareceu).
+ * Ignora leituras vazias (tesseract não achou nada) — sem isso, 2 variantes vazias e 1 certa
+ * elegiam "" (achado da revisão). Todas vazias → devolve "" mesmo (não tem o que votar). */
 function votoMaisComum(guesses: readonly string[]): string {
+  const validos = guesses.filter((g) => g !== "");
+  if (validos.length === 0) return "";
   const contagem = new Map<string, number>();
-  let melhor = guesses[0] ?? "";
+  let melhor = validos[0]!;
   let melhorN = 0;
-  for (const g of guesses) {
+  for (const g of validos) {
     const n = (contagem.get(g) ?? 0) + 1;
     contagem.set(g, n);
     if (n > melhorN) {
@@ -120,22 +136,31 @@ function votoMaisComum(guesses: readonly string[]): string {
   return melhor;
 }
 
-/** Resolve o texto de uma imagem de captcha (JPEG cru): lê com 3 pré-processamentos diferentes,
- * vota no resultado mais comum e ajusta pra palavra de dicionário mais próxima. Melhor palpite,
- * sem garantia — ver cabeçalho do arquivo. */
+/** Resolve o texto de uma imagem de captcha (JPEG cru): lê com até 3 pré-processamentos
+ * diferentes (tolera 1 falhar; só propaga erro se todos falharem), vota no resultado mais comum
+ * e ajusta pra palavra de dicionário mais próxima. Melhor palpite, sem garantia — ver cabeçalho
+ * do arquivo. */
 export async function solveCaptcha(imageBuffer: Buffer): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "captcha-"));
   const raw = join(dir, "raw.jpg");
   try {
     await writeFile(raw, imageBuffer);
     const variantes = Object.keys(VARIANTES);
-    const guesses = await Promise.all(
+    // allSettled (não all): 1 variante falhando (ex.: convert sem conseguir escrever o PNG) não
+    // pode derrubar a tentativa inteira — vota com as que deram certo (achado da revisão). Só
+    // propaga erro se NENHUMA variante funcionou (nada pra votar mesmo).
+    const resultados = await Promise.allSettled(
       variantes.map(async (v) => {
         const out = join(dir, `proc-${v}.png`);
         await preprocessar(raw, v, out);
         return ocrUmaVez(out);
       }),
     );
+    const guesses = resultados.filter((r) => r.status === "fulfilled").map((r) => r.value);
+    if (guesses.length === 0) {
+      const erro = resultados.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+      throw erro?.reason instanceof Error ? erro.reason : new Error("solveCaptcha: todas as variantes de OCR falharam");
+    }
     return ajustarParaDicionario(votoMaisComum(guesses));
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});

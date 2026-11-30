@@ -245,7 +245,7 @@ test("fiação: passos.iniciar() é a 1ª coisa DENTRO do callback da fila do Pl
 });
 
 test("fiação: passos.tentativa(n) vem ANTES de tentarBusca e ninguém mais atribui `tentativas` direto no loop", () => {
-  assert.match(FONTE, /passos\.tentativa\(tentativa\);[^\n]*\n\s*const ok = await tentarBusca\(/);
+  assert.match(FONTE, /passos\.tentativa\(tentativa\);[^\n]*\n\s*const \{ ok, sinalIlegivel \} = await tentarBusca\(/);
   assert.doesNotMatch(FONTE, /passos\.tentativas = tentativa;/);
 });
 

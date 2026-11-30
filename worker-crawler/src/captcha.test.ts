@@ -23,6 +23,12 @@ test("levenshtein: strings totalmente diferentes ficam longe", () => {
   assert.ok(levenshtein("apple", "zebra") >= 4);
 });
 
+test("levenshtein: contra string vazia = o tamanho da outra", () => {
+  assert.equal(levenshtein("", "abc"), 3);
+  assert.equal(levenshtein("abc", ""), 3);
+  assert.equal(levenshtein("", ""), 0);
+});
+
 test("ajustarParaDicionario: já é uma palavra do dicionário — devolve sem mudar", () => {
   assert.equal(ajustarParaDicionario("story"), "story");
 });
@@ -41,6 +47,19 @@ test("ajustarParaDicionario: string vazia ou com caractere fora de a-z não mexe
   assert.equal(ajustarParaDicionario("abc123"), "abc123");
 });
 
+test("ajustarParaDicionario: palavra curta (<=5) só aceita distância 1, não 2 (achado da revisão: 'ab' virava 'abac')", () => {
+  assert.equal(ajustarParaDicionario("ab"), "ab");
+});
+
+test("ajustarParaDicionario: palavra com mais de 8 letras (fora do dicionário, que só vai até 8) ainda pode casar com uma de 8 dentro da janela de distância", () => {
+  assert.equal(ajustarParaDicionario("leightonx"), "leighton"); // 9 letras, 1 a mais que "leighton" (8)
+});
+
+test("ajustarParaDicionario: lixo comprido sem nada parecido (nem dentro da janela) não mexe", () => {
+  const lixo = "xyzxyzxyzxyz";
+  assert.equal(ajustarParaDicionario(lixo), lixo);
+});
+
 test("votoMaisComum: maioria simples vence", () => {
   assert.equal(votoMaisComum(["story", "story", "stary"]), "story");
 });
@@ -51,4 +70,17 @@ test("votoMaisComum: empate — fica com a primeira que apareceu (desempate est�
 
 test("votoMaisComum: lista de 1 só devolve ela mesma", () => {
   assert.equal(votoMaisComum(["sozinho"]), "sozinho");
+});
+
+test("votoMaisComum: ignora leituras vazias — não deixa \"\" vencer por maioria (achado da revisão)", () => {
+  assert.equal(votoMaisComum(["", "", "story"]), "story");
+  assert.equal(votoMaisComum(["story", "", "stary"]), "story");
+});
+
+test("votoMaisComum: todas as leituras vazias — não tem o que votar, devolve vazio mesmo", () => {
+  assert.equal(votoMaisComum(["", "", ""]), "");
+});
+
+test("votoMaisComum: lista vazia (nenhuma variante rodou) não lança", () => {
+  assert.equal(votoMaisComum([]), "");
 });
