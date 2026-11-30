@@ -32,6 +32,30 @@ Investigação ao vivo (autorizada, só leitura) + OCR melhorado.
   conferir e-mail score, scripts `verify_signal*`/`e2e_check`/`rescore`) ficaram só no scratchpad da
   sessão — não comitados no repo (nada de tabela de respostas nem de script que dependa dela).
 
-## FASE 3 [Em Progresso ⏰]
+## FASE 3 [Completada ✅]
 
 Garantias e PR.
+
+### Comentários:
+- code-reviewer independente: sem achado na linha vermelha (`captcha-dict.ts` conferido byte-a-byte
+  contra `/usr/share/dict/words` filtrado — 0 diferença, nenhum hash/MD5/jcap no código). 2 achados
+  médios corrigidos antes do PR:
+  1. **Modo degradado mais lento que o antigo + segurava a fila:** quando o sinal do cliente não dá
+     pra ler (`sinalIlegivel`), o teto de tentativas agora cai pra 4 (era o default antigo) em vez
+     de continuar tentando 8 no modo lento (~25-27s cada) — evita ~3,5min segurando
+     `comFilaPlaywright`. Logado como passo `info` no `pagamentos_consultas_log`.
+  2. **Palpite vazio podia vencer a votação** (`votoMaisComum(["", "", "story"])` dava `""`):
+     `votoMaisComum` agora ignora leituras vazias antes de votar.
+  - Também corrigidos (baixos, mas baratos): `Promise.all` → `Promise.allSettled` em `solveCaptcha`
+    (1 variante falhando não derruba a tentativa inteira); distância máxima aceita no dicionário
+    agora escala com o tamanho do palpite (`<=1` até 5 letras, `<=2` acima) — corrige "ab"→"abac";
+    limpa `ValidationResult` da tentativa anterior antes de preencher o palpite novo (evita ler um
+    valor velho por uma corrida); comentário de performance do dicionário corrigido (varre sim as
+    ~75 mil palavras de 4-8 letras dentro da janela, ~10ms, não é "não varre o dicionário inteiro").
+  - Testes novos: vazio nas 3 funções puras, string >8 letras, palavra curta, lista vazia.
+  - `pagamentos-progresso.test.ts`: o teste que casa a fonte de `pagamentos-tjsp.ts` por regex
+    (`const ok = await tentarBusca(`) foi ajustado pro novo retorno desestruturado.
+- Suíte rodada 5× seguidas depois dos ajustes: 235 pass / 0 fail / 11 skipped em todas (a 1 falha
+  isolada que o revisor viu numa rodada foi outro teste, pré-existente e intermitente, de timestamp
+  — não reproduziu em nenhuma das minhas rodadas).
+- Validado ao vivo de novo depois dos ajustes (2 consultas reais, 1 e 4 tentativas, ~10-13s cada).
