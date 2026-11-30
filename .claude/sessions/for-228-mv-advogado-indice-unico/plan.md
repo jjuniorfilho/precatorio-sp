@@ -51,7 +51,7 @@ Validação local (Postgres 15 descartável, `sql/sandbox/for228_validate_local.
 
 Garantias, pre-PR e PR.
 
-### Garantias [Em Progresso ⏰]
+### Garantias [Completada ✅]
 
 - code-reviewer: 1 MEDIUM corrigido — o teste acusaria a falha diária antiga do jobid 8 (mesmo comando, às 12:00 UTC) antes do 1º tick novo; agora só conta execuções nos minutos 07/37. 1 LOW corrigido — pré-checagem de `username` dos jobs (pg_cron casa por jobname+username; em produção os 3 são `postgres`). Sandbox ganhou os dois casos (27 checagens verdes).
 - Verificação adversarial: o teste pós-aplicação rodado em produção ANTES da migration (só leitura) → `4 falha(s), 2 ok`, exatamente o estado antigo, e "ainda não rodou" (falhas antigas das 12:00 ignoradas).
@@ -60,7 +60,14 @@ Garantias, pre-PR e PR.
 `fleet-gate.sh`, `code-reviewer`, `adr-compliance-checker` STRICT; verificação adversarial do lead (rodar o sandbox,
 ler o diff, conferir os comandos reais de produção contra o SQL).
 
-### PR [Não Iniciada ⏳]
+### Pre-PR [Completada ✅]
+
+- master-docs-checker: alinhado (2 BAIXOS: nome do índice mantido = o de 2026-06-29; nota de 1c adicionada em critical-rules).
+- test-planner: 5 casos acrescentados (startup timeout sem start_time, execução escorregada, índice errado de mesmo nome, job desativado religado via `cron.alter_job`, contagem só de jobs de refresh). Sandbox: 35 checagens verdes.
+- code-reviewer final: sem achados bloqueantes.
+- Verificação em produção (só leitura): teste acusa exatamente o estado antigo; regex acha só os jobs 6/7/8; 148 execuções antigas (minuto 0) ignoradas.
+
+### PR [Em Progresso ⏰]
 
 PR em cortex-v1 (público: descrição neutra), Deploy Notes com ordem de aplicação e horário. Linear → In Review. Para
 no PR (sem `--merge`). Aplicação em produção = humano.
