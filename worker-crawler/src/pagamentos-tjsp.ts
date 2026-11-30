@@ -66,7 +66,9 @@ export interface ConsultaPagamento {
  * Lança `ConsultaPagamentoErro` (com a etapa) em caso de falha/instabilidade. */
 export async function consultarPagamentos(
   processoDepre: string,
-  maxTentativas = 4,
+  // FOR-237: subiu de 4 pra 8 — ficou barato (ver tentarBusca: só submete quando o captcha já foi
+  // confirmado certo no cliente; errar custa ~1s de recarregar a imagem, não mais ~25s de navegação).
+  maxTentativas = 8,
   passos: PassosCollector = new PassosCollector(),
 ): Promise<ConsultaPagamento> {
   return comFilaPlaywright(() => {
@@ -111,7 +113,8 @@ export async function consultarEPersistirPagamentos(
   opcoes: OpcoesConsultaPersistida | number = {},
   deps: DepsPersistencia = depsPadrao,
 ): Promise<ConsultaPagamento> {
-  const { origem = "manual", maxTentativas = 4 } = typeof opcoes === "number" ? { maxTentativas: opcoes } : opcoes;
+  // FOR-237: default subiu de 4 pra 8 junto com consultarPagamentos (mesmo motivo).
+  const { origem = "manual", maxTentativas = 8 } = typeof opcoes === "number" ? { maxTentativas: opcoes } : opcoes;
   const passos = new PassosCollector();
   const iniciadaEm = new Date();
   let consulta: ConsultaPagamento | null = null;
@@ -231,9 +234,8 @@ async function consultarInterno(
         passos.passo("busca", "erro", `captcha não resolvido após ${maxTentativas} tentativas`);
         throw new Error(`consultarPagamentos: captcha não resolvido após ${maxTentativas} tentativas`);
       }
-      // pede captcha novo (é de graça); espera o AJAX do reload assentar antes da próxima
-      // tentativa — sem isso, o próximo fill() pode cair no meio de um form temporariamente
-      // desabilitado e travar (mesma classe de corrida do fix em tentarBusca).
+      // pede captcha novo (é de graça, ~60ms medido ao vivo — FOR-237) e espera assentar antes da
+      // próxima tentativa, pra não cair no meio de um form temporariamente desabilitado.
       await page.locator("#CAPTCHA1Container a").click().catch(() => {});
       await page.waitForLoadState("networkidle").catch(() => {});
       await page.waitForTimeout(500);
@@ -282,15 +284,24 @@ async function consultarInterno(
   }
 }
 
-/** Preenche o form (Processo DEPRE) + resolve o captcha atual + clica Pesquisar. Retorna
- * `false` se o captcha foi rejeitado (chamador deve pedir um novo e tentar de novo).
+/** Preenche o form (Processo DEPRE), resolve o captcha atual e confere no PRÓPRIO CLIENTE se o
+ * palpite está certo ANTES de clicar em "Pesquisar". Retorna `false` sem submeter quando já dá
+ * pra saber que está errado — o chamador pede uma imagem nova e tenta de novo, bem mais barato
+ * (~1s) do que descobrir pela navegação (até 25s).
  *
- * Ordem importa: o `blur` do campo do captcha dispara uma validação assíncrona (AJAX) no
- * servidor — clicar em "Pesquisar" antes dela terminar faz a busca ser ignorada. Por isso
- * esperamos `networkidle` + uma folga entre o blur e o clique, e damos um timeout generoso
- * pra navegação (o backend pode demorar) antes de desistir e pedir um captcha novo — timeout
- * curto demais causa uma corrida onde a busca anterior completa DEPOIS que já pedimos outro
- * captcha, deixando a página num estado inconsistente pra próxima tentativa (ver plan.md).
+ * FOR-237 (confirmado ao vivo em 2026-11-30, só leitura, autorizado): o `onblur` do campo do
+ * captcha roda SÓ JavaScript no navegador —
+ * `gx.getObj('', false).getUserControl('CAPTCHA1Container').CaptchaValidation(hash)` —, sem
+ * nenhuma ida ao servidor (0 chamadas de rede capturadas num teste ao vivo), e grava o resultado
+ * (0/1) no PRÓPRIO objeto de controle do GeneXus (`.ValidationResult`) — não no campo `GXState`
+ * do formulário, que fica parado (hipótese antiga, testada e descartada: até um palpite
+ * confirmado certo por fora não mudava o `GXState`). Ler esse sinal é exatamente o que o
+ * navegador usa pra decidir se mostra "Nova Imagem" pra um humano — não é bypass, porque o
+ * palpite testado é o que o OCR tentou ler de verdade, nunca forjado.
+ *
+ * Se não der pra ler esse sinal (ex.: o TJSP mudar a página e o controle sumir/mudar de nome),
+ * `lerValidacaoCaptchaNoCliente` devolve `null` e caímos pro comportamento antigo — submete e
+ * descobre pela navegação — em vez de travar.
  */
 async function tentarBusca(page: Page, processoDepre: string): Promise<boolean> {
   await page.locator('select[name="vOPCAOPESQUISA"], #vOPCAOPESQUISA').selectOption("01").catch(() => {});
@@ -307,8 +318,9 @@ async function tentarBusca(page: Page, processoDepre: string): Promise<boolean> 
   const cfield = page.locator('input[name="cfield"], #_cfield');
   await cfield.fill(guess);
   await cfield.blur();
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(500); // folga pra validação assíncrona do captcha assentar
+  await page.waitForTimeout(150); // folga pro onblur (síncrono, sem rede) rodar
+
+  if ((await lerValidacaoCaptchaNoCliente(page)) === false) return false; // já sabemos: nem clica
 
   await page.locator('input[name="BUTTON3"]').click();
   try {
@@ -318,6 +330,24 @@ async function tentarBusca(page: Page, processoDepre: string): Promise<boolean> 
     await page.waitForLoadState("networkidle").catch(() => {});
     return RESULTADO_RE.test(page.url());
   }
+}
+
+/** Lê, no cliente, se o palpite de captcha já preenchido está certo (ver `tentarBusca`). `null` =
+ * não deu pra ler o sinal (ex.: página mudou) — trate como "não sei", não como "errado". */
+async function lerValidacaoCaptchaNoCliente(page: Page): Promise<boolean | null> {
+  return page.evaluate(() => {
+    try {
+      // `gx` é um global injetado pelo próprio runtime GeneXus da página do TJSP — sem tipagem;
+      // `globalThis` (em vez de `window`) evita depender da lib "DOM" no tsconfig deste projeto.
+      const g = globalThis as unknown as {
+        gx?: { getObj: (a: string, b: boolean) => { getUserControl: (n: string) => { ValidationResult?: unknown } } };
+      };
+      const v = g.gx?.getObj("", false)?.getUserControl("CAPTCHA1Container")?.ValidationResult;
+      return typeof v === "number" ? v === 1 : null;
+    } catch {
+      return null;
+    }
+  });
 }
 
 /** Lê o resultado da página (FOR-171): classifica o HTML (grade / TXTNENHUM server-side / rodapé)

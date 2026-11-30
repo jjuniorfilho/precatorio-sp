@@ -324,7 +324,7 @@ test("progresso: falhar() que LANÇA também não derruba a consulta nem troca o
   assert.equal(chamadas.registrar.length, 1);
 });
 
-test("progresso: maxTentativas numérico chega à fábrica e ao detalhe; sem opções vale manual/4", async () => {
+test("progresso: maxTentativas numérico chega à fábrica e ao detalhe; sem opções vale manual/8 (FOR-237)", async () => {
   const recebidos: Array<{ origem: string; maxTentativas: number }> = [];
   const { registros, fabrica } = gravadorReal();
   const real = fabrica();
@@ -339,7 +339,7 @@ test("progresso: maxTentativas numérico chega à fábrica e ao detalhe; sem op�
 
   await consultarEPersistirPagamentos(DEPRE, {}, deps);
   await consultarEPersistirPagamentos(DEPRE, undefined, deps);
-  assert.deepEqual(recebidos.slice(1), [{ origem: "manual", maxTentativas: 4 }, { origem: "manual", maxTentativas: 4 }]);
+  assert.deepEqual(recebidos.slice(1), [{ origem: "manual", maxTentativas: 8 }, { origem: "manual", maxTentativas: 8 }]);
 });
 
 test("progresso: resultado 'falha' que chega SEM lançar vira falha no progresso (nunca concluida/falha)", async () => {
