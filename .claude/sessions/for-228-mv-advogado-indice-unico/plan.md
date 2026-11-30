@@ -51,7 +51,11 @@ Validação local (Postgres 15 descartável, `sql/sandbox/for228_validate_local.
 
 Garantias, pre-PR e PR.
 
-### Garantias [Não Iniciada ⏳]
+### Garantias [Em Progresso ⏰]
+
+- code-reviewer: 1 MEDIUM corrigido — o teste acusaria a falha diária antiga do jobid 8 (mesmo comando, às 12:00 UTC) antes do 1º tick novo; agora só conta execuções nos minutos 07/37. 1 LOW corrigido — pré-checagem de `username` dos jobs (pg_cron casa por jobname+username; em produção os 3 são `postgres`). Sandbox ganhou os dois casos (27 checagens verdes).
+- Verificação adversarial: o teste pós-aplicação rodado em produção ANTES da migration (só leitura) → `4 falha(s), 2 ok`, exatamente o estado antigo, e "ainda não rodou" (falhas antigas das 12:00 ignoradas).
+- `fleet-gate.sh`: sem gate configurado no cortex-v1 (o validador local é o gate).
 
 `fleet-gate.sh`, `code-reviewer`, `adr-compliance-checker` STRICT; verificação adversarial do lead (rodar o sandbox,
 ler o diff, conferir os comandos reais de produção contra o SQL).

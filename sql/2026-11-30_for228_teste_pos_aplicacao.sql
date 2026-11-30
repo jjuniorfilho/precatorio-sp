@@ -60,6 +60,9 @@ begin
     select d.status, d.start_time, d.end_time, left(d.return_message, 160) as msg into v_run
       from cron.job_run_details d
      where d.jobid = v_job.jobid and d.command = v_job.command
+       -- só o agendamento novo (minutos 07/37): o jobid 8 já rodava este MESMO comando às 12:00 UTC e falhava
+       -- todo dia desde 27/07 — sem este filtro o teste acusaria a falha antiga antes do 1º tick novo.
+       and extract(minute from d.start_time at time zone 'UTC') in (7, 37)
      order by d.start_time desc limit 1;
     if v_run.status is null then
       v_rep := v_rep || E'\n·  job consolidado ainda não rodou com o comando novo (rode este teste de novo depois do próximo :07/:37)';

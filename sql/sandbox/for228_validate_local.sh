@@ -111,6 +111,13 @@ eq "$(jobs)" "$JOBS_ANTES" "jobs intactos depois do abort"
 psql_ -d sandbox -c "drop materialized view public.mv_advogado_carteira" \
   -c "alter materialized view public.mv_advogado_carteira_ok rename to mv_advogado_carteira" -c "drop table public.mv_dup_backup"
 
+echo "== (f) job com username diferente aborta sem mudar nada"
+psql_ -d sandbox -c "update cron.job set username = 'outro' where jobname = 'refresh-advogados'"
+contem "$(psql_ -d sandbox -f "$SQL" 2>&1 || true)" "username diferente" "migration aborta com username divergente"
+eq "$(indice)" "0" "índice não criado (transação inteira desfeita)"
+eq "$(jobs)" "$JOBS_ANTES" "jobs intactos"
+psql_ -d sandbox -c "update cron.job set username = 'postgres' where jobname = 'refresh-advogados'"
+
 echo "== (a) aplicação"
 psql_ -d sandbox -f "$SQL" >/dev/null
 eq "$(indice)" "1" "índice único criado"
@@ -127,9 +134,15 @@ contem "$R" "FOR-228 TESTE: 0 falha(s), 6 ok" "teste pós-aplicação: 0 falhas 
 contem "$R" "ainda não rodou" "teste avisa que o job ainda não rodou"
 
 echo "== (d) teste com execuções simuladas"
-psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, start_time, end_time) values ($JOBID8, 'select public.refresh_mv_advogado_carteira();', 'succeeded', now() - interval '2 min', now() - interval '1 min')"
-contem "$(relatorio)" "FOR-228 TESTE: 0 falha(s), 7 ok" "succeeded conta como ok"
-psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, return_message, start_time, end_time) values ($JOBID8, 'select public.refresh_mv_advogado_carteira();', 'failed', 'ERROR: boom', now(), now())"
+CMD="select public.refresh_mv_advogado_carteira();"
+# falha ANTIGA do jobid 8 (12:00 UTC, mesmo comando) — produção tem uma por dia desde 27/07: não pode virar ✘
+psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, return_message, start_time, end_time) values ($JOBID8, '$CMD', 'failed', 'ERROR: cannot refresh materialized view concurrently', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour')"
+R="$(relatorio)"
+contem "$R" "FOR-228 TESTE: 0 falha(s), 6 ok" "falha antiga do agendamento 12:00 não conta"
+contem "$R" "ainda não rodou" "com só a falha antiga, o teste diz que o job novo ainda não rodou"
+psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, start_time, end_time) values ($JOBID8, '$CMD', 'succeeded', date_trunc('hour', now()) - interval '1 hour' + interval '37 min', date_trunc('hour', now()) - interval '1 hour' + interval '39 min')"
+contem "$(relatorio)" "FOR-228 TESTE: 0 falha(s), 7 ok" "succeeded no :37 conta como ok"
+psql_ -d sandbox -c "insert into cron.job_run_details (jobid, command, status, return_message, start_time, end_time) values ($JOBID8, '$CMD', 'failed', 'ERROR: boom', date_trunc('hour', now()) + interval '7 min', date_trunc('hour', now()) + interval '8 min')"
 R="$(relatorio)"
 contem "$R" "FOR-228 TESTE: 1 falha(s)" "failed conta como falha"
 contem "$R" "ERROR: boom" "relatório traz a mensagem do failed"

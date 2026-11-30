@@ -59,6 +59,14 @@ do $for228_jobs$
 declare
   v_nome text;
 begin
+  -- pg_cron: unschedule(nome) e schedule(nome, …) casam por (jobname, username). Job de outro dono faria o
+  -- unschedule falhar ou o schedule criar um 2º job — aborta antes, com mensagem clara.
+  if exists (select 1 from cron.job
+              where jobname in ('refresh-mv-advogados', 'refresh-advogados', 'refresh-mv-advogado-carteira')
+                and username <> current_user) then
+    raise exception 'FOR-228: há job de refresh da MV com username diferente de % — conferir cron.job antes de aplicar',
+      current_user;
+  end if;
   foreach v_nome in array array['refresh-mv-advogados', 'refresh-advogados'] loop
     if exists (select 1 from cron.job where jobname = v_nome) then
       perform cron.unschedule(v_nome);
