@@ -1,0 +1,53 @@
+# FOR-228 — um refresh concorrente para a `mv_advogado_carteira`
+
+Se você está trabalhando nesta feature, certifique-se de atualizar este arquivo plan.md conforme progride.
+
+Ordem: FASE 1 → 2 → 3, sequencial (cada uma depende da anterior). Nenhuma tarefa paralela.
+
+## FASE 1 [Não Iniciada ⏳]
+
+SQL da migration + teste pós-aplicação.
+
+### Migration `sql/2026-11-30_for228_mv_advogado_carteira_refresh.sql` [Não Iniciada ⏳]
+
+- Cabeçalho: problema, diagnóstico (3 jobs, falhas desde 2026-07-27), como aplicar (fora de :00/:30), rollback.
+- `begin; set local lock_timeout='5s'; set local statement_timeout='120s';`
+- Guard de duplicata em `adv_key` (raise com contagem).
+- `create unique index if not exists mv_advogado_carteira_adv_key_uidx … (adv_key)`.
+- `revoke all … from anon, authenticated` (1c).
+- Jobs: unschedule `refresh-mv-advogados` e `refresh-advogados` se existirem; `cron.schedule('refresh-mv-advogado-carteira',
+  '7,37 * * * *', 'select public.refresh_mv_advogado_carteira();')`.
+- `commit;`. Bloco `-- ROLLBACK-BEGIN/END` comentado que recria os 3 jobs como estavam e dropa o índice.
+
+### Teste `sql/2026-11-30_for228_teste_pos_aplicacao.sql` [Não Iniciada ⏳]
+
+1 `DO` terminando em `RAISE EXCEPTION 'FOR-228 TESTE: N falha(s)…'`. Checa: índice existe, é único, sem predicado, só
+`adv_key`; exatamente 1 job em `cron.job` cujo comando cita `mv_advogado_carteira`/wrappers, ativo, agenda `7,37 * * * *`;
+jobs 6/7 ausentes; MV sem grant para anon/authenticated; wrapper sem EXECUTE para anon/authenticated; info: última
+execução do job consolidado (`succeeded`/`failed`/ainda não rodou) — `failed` conta como falha.
+
+## FASE 2 [Não Iniciada ⏳]
+
+Validação local (Postgres 15 descartável, `sql/sandbox/for228_validate_local.sh`).
+
+### Sandbox [Não Iniciada ⏳]
+
+- Papéis Supabase, schema `cron` simulado (`cron.job`, `cron.job_run_details`, `schedule` upsert por nome, `unschedule`
+  que erra se não existe — igual ao pg_cron), MV com o mesmo formato de chave, os 3 jobs com os comandos de produção.
+- Casos: (a) aplica → índice + 1 job; `refresh concurrently` passa; (b) reaplica (idempotência); (c) MV com `adv_key`
+  duplicada → migration aborta com a mensagem do guard e nada muda; (d) teste pós-aplicação → `0 falha(s)` (com um
+  `succeeded` simulado) e acusa falha com estado antigo; (e) rollback → volta aos 3 jobs e sem índice.
+
+## FASE 3 [Não Iniciada ⏳]
+
+Garantias, pre-PR e PR.
+
+### Garantias [Não Iniciada ⏳]
+
+`fleet-gate.sh`, `code-reviewer`, `adr-compliance-checker` STRICT; verificação adversarial do lead (rodar o sandbox,
+ler o diff, conferir os comandos reais de produção contra o SQL).
+
+### PR [Não Iniciada ⏳]
+
+PR em cortex-v1 (público: descrição neutra), Deploy Notes com ordem de aplicação e horário. Linear → In Review. Para
+no PR (sem `--merge`). Aplicação em produção = humano.
