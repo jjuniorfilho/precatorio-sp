@@ -132,6 +132,17 @@ vê e **exporta** o CPF/CNPJ completo do titular na grid Processo × Incidente e
   o parceiro não abre o detalhe do processo nem o resto do /admin (bloqueio no servidor: guards da §1b e RLS da
   FOR-225); vê só as carteiras dele (`carteira_*`: dono ou admin).
 - Conta de parceiro desativada perde o acesso no próximo request (§1b, FOR-232).
+- **Painel do incidente na carteira (FOR-235, decidido em 2026-11-30):** o parceiro abre a ficha completa de um
+  incidente da carteira dele (andamentos, partes com advogados, requisitório DEPRE, log de consultas ao TJSP) por
+  `carteira_incidente_detalhe` / `carteira_consultas_pagamento`, que devolvem **só aquele incidente** (nunca o processo
+  nem os outros incidentes). Como o parceiro pode pôr qualquer incidente da grid na carteira, isso equivale a ler a ficha
+  de qualquer incidente da base — **aceito pelo humano como produto**. Não "corrigir" restringindo sem nova decisão.
+- **"Enriquecer precatório" (FOR-235):** o parceiro reconsulta o valor pago no portal do TJSP com teto mensal por login
+  (`usuarios_limites.max_enriquecer_mes`, padrão 1000, `null` = ilimitado; o admin muda em /admin/usuarios; admin sem
+  limite). Reserva no banco (`enriquecer_reservar`, com lock por usuário) antes de chamar o worker; falha do worker é
+  estornada só pelo `service_role` (edge function `disparar-valor-pago`). Proteção do TJSP, só para o parceiro (o
+  admin não passa por elas): tentativas no mês ≤ 2× o limite e no máximo 3 por minuto. A edge function
+  `disparar-valor-pago` exige login (admin, ou parceiro com a carteira do DEPRE).
 
 ---
 
